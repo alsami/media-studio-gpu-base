@@ -24,7 +24,12 @@ natten @ https://github.com/SHI-Labs/NATTEN/releases/download/v0.21.7/natten-0.2
 # default build of the package carries the CUDA 12 kernels' tools and does not touch the CUDA 13.0 libraries of torch.
 # cuda-python is the meta package of the cuda-bindings pinned above, at the same release. sol-attn itself is built by the
 # Dockerfile from NVIDIA's repository at one commit, like ltx-core, and is not in the lock.
+# apache-tvm-ffi (Apache-2.0, depends on typing-extensions only): cutlass imports `tvm_ffi` lazily in from_dlpack, and
+# sol-attn always takes the TVM-FFI path (enable_tvm_ffi=True), but nvidia-cutlass-dsl does not declare it, so the first
+# call on a GPU failed with "No module named 'tvm_ffi'". 0.1.16 (11 Nov 2026) is the newest release before NVIDIA's
+# commit of 30 Nov 2026, the same rule as for cutlass 4.8.1.
 nvidia-cutlass-dsl==4.8.1
+apache-tvm-ffi==0.1.16
 cuda-python==13.0.3
 ltx-core @ git+https://github.com/Lightricks/LTX-2@f0f2f8607189c78a72420b2b63cb1975b5eca179#subdirectory=packages/ltx-core
 ltx-pipelines @ git+https://github.com/Lightricks/LTX-2@f0f2f8607189c78a72420b2b63cb1975b5eca179#subdirectory=packages/ltx-pipelines
