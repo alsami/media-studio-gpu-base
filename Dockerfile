@@ -116,7 +116,10 @@ RUN uv venv --python /usr/local/bin/python3 /opt/media-studio-gpu/runners/ltx25/
 # isolation, no index, no dependencies: its packages are in the lock) and installed beside ltx-core. Its CuTe DSL kernels
 # are compiled on the first call on a GPU, the check here proves what needs no GPU: the package and the kernel modules of
 # every architecture it supports import, CUTLASS Python and the CUDA driver bindings are there, and the package picks its
-# CuTe kernel, not the Triton fallback, for SM89, SM90, SM100 and SM120. The repository has no LICENSE file; its
+# CuTe kernel, not the Triton fallback, for SM89, SM90, SM100 and SM120. An import check missed a lazy import once:
+# cutlass imports tvm_ffi only inside from_dlpack, on the first call. So the check also builds a CuTe tensor from a
+# small CPU tensor through sol-attn's own to_cute_tensor (enable_tvm_ffi=True), which runs that path and needs no GPU.
+# The repository has no LICENSE file; its
 # README states Apache-2.0 for the code, so the image keeps that statement, the package's third-party notices and the
 # commit under /opt/media-studio-gpu-base/sol-attn/.
 COPY --from=sol-source /src/Sana/techniques/sparse_backends /tmp/sol/sparse_backends
@@ -129,7 +132,7 @@ RUN uv pip install --python /opt/media-studio-gpu/runners/ltx25/.venv/bin/python
  && test -s /opt/media-studio-gpu-base/sol-attn/LICENSE-STATEMENT.md \
  && cp /tmp/sol/SOURCE /opt/media-studio-gpu-base/sol-attn/SOURCE \
  && rm -rf /tmp/sol \
- && /opt/media-studio-gpu/runners/ltx25/.venv/bin/python -c "import importlib.metadata as m, torch, cutlass.cute, cuda.bindings.driver; import sol_attn, sol_attn.sm89, sol_attn.sm90, sol_attn.sm100, sol_attn.sm120; from sol_attn.interface import _backend_for_arch, _cute_runtime_available; assert _cute_runtime_available(), 'CUTLASS Python or the CUDA bindings cannot be imported'; backends = {arch: _backend_for_arch(arch) for arch in ((8, 9), (9, 0), (10, 0), (10, 3), (12, 0))}; assert all(name.startswith('cute_') for name in backends.values()), backends; print('ltx25 sol-attn', m.version('sol-attn'), 'cutlass-dsl', m.version('nvidia-cutlass-dsl'), 'cuda-bindings', m.version('cuda-bindings'), backends)"
+ && /opt/media-studio-gpu/runners/ltx25/.venv/bin/python -c "import importlib.metadata as m, torch, cutlass.cute, cuda.bindings.driver; import sol_attn, sol_attn.sm89, sol_attn.sm90, sol_attn.sm100, sol_attn.sm120; from sol_attn.interface import _backend_for_arch, _cute_runtime_available; assert _cute_runtime_available(), 'CUTLASS Python or the CUDA bindings cannot be imported'; backends = {arch: _backend_for_arch(arch) for arch in ((8, 9), (9, 0), (10, 0), (10, 3), (12, 0))}; assert all(name.startswith('cute_') for name in backends.values()), backends; from sol_attn.common.runtime import to_cute_tensor; to_cute_tensor(torch.zeros(4, 4, dtype=torch.uint8), assumed_align=1); print('ltx25 sol-attn', m.version('sol-attn'), 'cutlass-dsl', m.version('nvidia-cutlass-dsl'), 'cuda-bindings', m.version('cuda-bindings'), 'apache-tvm-ffi', m.version('apache-tvm-ffi'), backends)"
 
 # Kandinsky 6.0 Video Lite's runner (the distilled 3B model, image to video, through Hugging Face Diffusers) in a venv of
 # its own, with the same torch 2.13.0 for CUDA 13.0 as the LTX venv, whose checks prove that build on the A100 hosts'
