@@ -25,6 +25,27 @@ RUN git init -q \
  && git checkout -q FETCH_HEAD \
  && test "$(git rev-parse HEAD)" = "$LTX_COMMIT"
 
+# Sol-Attn (B-342), NVIDIA's sparse attention kernels, at one commit of github.com/NVlabs/Sana (branch sol-engine, the
+# commit of 30 Nov 2026): the package `sol-attn` 0.5.0 is not on PyPI, only in that repository under
+# techniques/sparse_backends. Same pin as LTX-2: git fetches exactly that commit (only the one folder and the README, which
+# holds the licence statement) and the check stops the build if HEAD is another. The final stage builds the package from
+# that folder, without an index.
+FROM ${CUDA_IMAGE} AS sol-source
+ARG SOL_COMMIT=b4f23614124de8333141ca08ecf847b81db8dd5b
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends git ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+WORKDIR /src/Sana
+RUN git init -q \
+ && git remote add origin https://github.com/NVlabs/Sana \
+ && git sparse-checkout set --no-cone /README.md /techniques/sparse_backends \
+ && git fetch -q --depth 1 --filter=blob:none origin "$SOL_COMMIT" \
+ && git checkout -q FETCH_HEAD \
+ && test "$(git rev-parse HEAD)" = "$SOL_COMMIT" \
+ && test -f techniques/sparse_backends/pyproject.toml \
+ && grep -q 'Apache-2.0' README.md \
+ && printf 'sol-attn from https://github.com/NVlabs/Sana, commit %s, folder techniques/sparse_backends\n' "$SOL_COMMIT" > /src/Sana/SOURCE
+
 FROM ${CUDA_IMAGE}
 
 # uv installs a pinned Python and the locked packages; its image by the index digest GHCR answered on 16 Nov 2026.
@@ -90,6 +111,25 @@ RUN uv venv --python /usr/local/bin/python3 /opt/media-studio-gpu/runners/ltx25/
  && /opt/media-studio-gpu/runners/ltx25/.venv/bin/python -c "from pathlib import Path; from triton.runtime.build import compile_module_from_src; compile_module_from_src(Path('/tmp/ltx/compiler_check.c').read_text(), 'compiler_check'); print('ltx25 compiler ok')" \
  && rm -rf /tmp/ltx /root/.triton \
  && /opt/media-studio-gpu/runners/ltx25/.venv/bin/python -c "import torch, transformers, triton, comfy_kitchen; from comfy_kitchen.tensor import TensorWiseINT8Layout; from ltx_core.quantization.policy import QuantizationPolicy, compose_quantization; from ltx_core.loader.units import FuseRule; from ltx_core.loader.sd_ops import SDOps; from ltx_core.loader.module_ops import ModuleOps; from ltx_core.model.transformer import LTXV_MODEL_COMFY_RENAMING_MAP; from ltx_core.text_encoders.gemma import GemmaTextEncoderConfigurator, get_gemma_ops, resolve_gemma_weight_paths; from ltx_core.loader.simple_builder import SimpleBuilder; from ltx_pipelines.utils.blocks import PromptEncoder; from ltx_pipelines.dfr_pipeline import DFRPipeline; from ltx_pipelines.distilled import DistilledPipeline; from ltx_pipelines.utils.media_io import encode_video; from ltx_pipelines.utils.blocks import DiffusionStage; from ltx_pipelines.utils.samplers import euler_denoising_loop; from ltx_pipelines.utils.helpers import cleanup_memory; from ltx_pipelines.dfr_helpers.ops import DETAILING_LORA_STRENGTH; from ltx_core.loader.registry import ModelRegistry; from ltx_core.loader.placement import NO_RETENTION, Placement, RetentionPolicy; from ltx_core.model.video_vae.transformer import natten_available; from ltx_core.model.video_vae.transformer.fallback_na import triton_na_available; import natten; assert natten_available() and natten.HAS_LIBNATTEN, 'natten or libnatten cannot be imported'; print('ltx25 torch', torch.__version__, 'cuda', torch.version.cuda, 'transformers', transformers.__version__, 'triton', triton.__version__, 'natten', natten_available(), 'libnatten', natten.HAS_LIBNATTEN, natten.__version__, 'comfy_kitchen', comfy_kitchen.__file__)"
+
+# Sol-Attn for the LTX-2.5 venv (B-342): the package is built from NVIDIA's commit (setuptools from the lock, no build
+# isolation, no index, no dependencies: its packages are in the lock) and installed beside ltx-core. Its CuTe DSL kernels
+# are compiled on the first call on a GPU, the check here proves what needs no GPU: the package and the kernel modules of
+# every architecture it supports import, CUTLASS Python and the CUDA driver bindings are there, and the package picks its
+# CuTe kernel, not the Triton fallback, for SM89, SM90, SM100 and SM120. The repository has no LICENSE file; its
+# README states Apache-2.0 for the code, so the image keeps that statement, the package's third-party notices and the
+# commit under /opt/media-studio-gpu-base/sol-attn/.
+COPY --from=sol-source /src/Sana/techniques/sparse_backends /tmp/sol/sparse_backends
+COPY --from=sol-source /src/Sana/README.md /src/Sana/SOURCE /tmp/sol/
+RUN uv pip install --python /opt/media-studio-gpu/runners/ltx25/.venv/bin/python --no-deps --no-index --no-build-isolation \
+      /tmp/sol/sparse_backends \
+ && mkdir -p /opt/media-studio-gpu-base/sol-attn \
+ && cp /tmp/sol/sparse_backends/sol_attn/THIRD_PARTY_NOTICES.md /tmp/sol/sparse_backends/sol_attn/sm100/LICENSE.flash-attention /opt/media-studio-gpu-base/sol-attn/ \
+ && sed -n '/^## .* License$/,$p' /tmp/sol/README.md > /opt/media-studio-gpu-base/sol-attn/LICENSE-STATEMENT.md \
+ && test -s /opt/media-studio-gpu-base/sol-attn/LICENSE-STATEMENT.md \
+ && cp /tmp/sol/SOURCE /opt/media-studio-gpu-base/sol-attn/SOURCE \
+ && rm -rf /tmp/sol \
+ && /opt/media-studio-gpu/runners/ltx25/.venv/bin/python -c "import importlib.metadata as m, torch, cutlass.cute, cuda.bindings.driver; import sol_attn, sol_attn.sm89, sol_attn.sm90, sol_attn.sm100, sol_attn.sm120; from sol_attn.interface import _backend_for_arch, _cute_runtime_available; assert _cute_runtime_available(), 'CUTLASS Python or the CUDA bindings cannot be imported'; backends = {arch: _backend_for_arch(arch) for arch in ((8, 9), (9, 0), (10, 0), (10, 3), (12, 0))}; assert all(name.startswith('cute_') for name in backends.values()), backends; print('ltx25 sol-attn', m.version('sol-attn'), 'cutlass-dsl', m.version('nvidia-cutlass-dsl'), 'cuda-bindings', m.version('cuda-bindings'), backends)"
 
 # Kandinsky 6.0 Video Lite's runner (the distilled 3B model, image to video, through Hugging Face Diffusers) in a venv of
 # its own, with the same torch 2.13.0 for CUDA 13.0 as the LTX venv, whose checks prove that build on the A100 hosts'
