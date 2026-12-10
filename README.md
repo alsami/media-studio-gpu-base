@@ -11,10 +11,12 @@ Why a separate repository: the heavy part (several GB of torch and CUDA librarie
 | `Dockerfile` | the build; comments give the reason of each step |
 | `base/requirements.lock` | the base environment (torch 2.10.0 for CUDA 12.8) |
 | `runners/flux3klein/requirements.lock` | the FLUX 3 Klein packages over the base |
-| `runners/ltx25/requirements.lock` | the LTX-2.5 venv's packages (torch 2.13.0 for CUDA 13.0, natten, comfy-kitchen) |
+| `runners/ltx25/requirements.lock` | the LTX-2.5 venv's packages (torch 2.13.0 for CUDA 13.0, natten, comfy-kitchen, CUTLASS Python and cuda-python for Sol-Attn) |
 | `runners/kandinsky6/requirements.lock` | the Kandinsky 6.0 Video Lite venv's packages (diffusers 0.43.0, torch 2.13.0 for CUDA 13.0, transformers, PyAV) |
 | `runners/kandinsky6/requirements.in` | the same, as the versions that were chosen |
 | `runners/ltx25/requirements.in` | the same, plus the commit of LTX-2 that `ltx-core` and `ltx-pipelines` are built from |
+
+The commit of NVIDIA's Sol-Attn (`sol-attn` 0.5.0, not on PyPI) is `SOL_COMMIT` in the Dockerfile, like `LTX_COMMIT` for LTX-2.
 
 The `.in` files and the header of each lock say how the lock is made. The locks are the single source: change a version here, never in the private repository.
 
@@ -22,10 +24,11 @@ In the image:
 
 - `/opt/media-studio-gpu/base/requirements.lock`, `/opt/media-studio-gpu/runners/{flux3klein,ltx25,kandinsky6}/requirements.lock` and the three venvs `/opt/media-studio-gpu/runners/{flux3klein,ltx25,kandinsky6}/.venv`.
 - The base environment is the interpreter's own site-packages (`/usr/local/bin/python3`, Python in `/opt/python`); the FLUX venv sees it with `--system-site-packages`, the LTX and Kandinsky 6 venvs do not (each has its own torch 2.13.0 for CUDA 13.0).
+- `/opt/media-studio-gpu-base/sol-attn/` holds what NVIDIA's repository gives with Sol-Attn: the commit (`SOURCE`), the licence statement of its README (`LICENSE-STATEMENT.md`; the repository has no `LICENSE` file, the README says Apache-2.0), `THIRD_PARTY_NOTICES.md` and the FlashAttention licence.
 - `/opt/media-studio-gpu-base/` holds the four locks (`base.requirements.lock`, `flux3klein.requirements.lock`, `ltx25.requirements.lock`, `kandinsky6.requirements.lock`) and `REVISION`, the commit of this repository (also the label `org.opencontainers.image.revision`). A check in an image built on this one can compare installed versions with them.
 - The environment variables of the Dockerfile (`UV_*`, `PYTHONUNBUFFERED`, `HF_HUB_OFFLINE`, ...). No `USER`, no `CMD`, no `WORKDIR`.
 
-The build also checks what needs only public packages: the imports of both runners' libraries, the versions, natten with its CUDA kernels, a Triton compile with gcc, and the OpenSSL 3 and CA bundle the job host needs. For Kandinsky 6 it imports torch, diffusers and the pipeline classes `Kandinsky6TI2VAPipeline` (text or image to video and audio, run with `sample_audio=False` for a silent clip) and `Kandinsky6SRPipeline` (the VSR super resolution), and prints `kandinsky6 venv ok: diffusers <version> torch <version> cuda <version> ...`. No weights are in the image; the private repository mounts them and adds the runner code.
+The build also checks what needs only public packages: the imports of both runners' libraries, the versions, natten with its CUDA kernels, Sol-Attn (the package and the kernel modules of SM89, SM90, SM100 and SM120 import, CUTLASS Python and the CUDA bindings are there, and the package chooses its CuTe kernels, not the Triton fallback; the kernels compile on the first call on a GPU, which only a GPU shows), a Triton compile with gcc, and the OpenSSL 3 and CA bundle the job host needs. For Kandinsky 6 it imports torch, diffusers and the pipeline classes `Kandinsky6TI2VAPipeline` (text or image to video and audio, run with `sample_audio=False` for a silent clip) and `Kandinsky6SRPipeline` (the VSR super resolution), and prints `kandinsky6 venv ok: diffusers <version> torch <version> cuda <version> ...`. No weights are in the image; the private repository mounts them and adds the runner code.
 
 ## How it is built
 
