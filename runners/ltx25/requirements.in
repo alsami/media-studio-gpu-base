@@ -18,5 +18,13 @@ comfy-kitchen==0.2.41
 # (https://natten.org/install/, read on 23 Nov 2026). Added to the lock by hand; PyPI has 0.21.7 only as source, which
 # builds libnatten only with the CUDA toolkit's compiler.
 natten @ https://github.com/SHI-Labs/NATTEN/releases/download/v0.21.7/natten-0.21.7%2Btorch2130cu130-cp312-cp312-linux_x86_64.whl
+# Sol-Attn (B-342), NVIDIA's sparse attention for the second stage of the box's LTX-2.5 run: its CuTe DSL kernels (SM89,
+# SM90, SM100, SM120) need CUTLASS Python and the CUDA driver bindings (techniques/sparse_backends/README.md, "Requirements").
+# 4.8.1 is the newest release of the day NVIDIA's commit (see SOL_COMMIT in the Dockerfile) was made, 30 Nov 2026; the
+# default build of the package carries the CUDA 12 kernels' tools and does not touch the CUDA 13.0 libraries of torch.
+# cuda-python is the meta package of the cuda-bindings pinned above, at the same release. sol-attn itself is built by the
+# Dockerfile from NVIDIA's repository at one commit, like ltx-core, and is not in the lock.
+nvidia-cutlass-dsl==4.8.1
+cuda-python==13.0.3
 ltx-core @ git+https://github.com/Lightricks/LTX-2@f0f2f8607189c78a72420b2b63cb1975b5eca179#subdirectory=packages/ltx-core
 ltx-pipelines @ git+https://github.com/Lightricks/LTX-2@f0f2f8607189c78a72420b2b63cb1975b5eca179#subdirectory=packages/ltx-pipelines
