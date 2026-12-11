@@ -34,14 +34,15 @@ import ltx_trainer.training_strategies
 from ltx_trainer.config import LtxTrainerConfig
 
 # The packages of ltx25 are read from ltx25's folder and are in no other: not one file of them in ltxtrain's own
-# site-packages, and no package name found twice on the path.
+# site-packages, and no package installed in both venvs. Only the two site-packages folders are compared: importing
+# torch imports setuptools, which puts its _vendor folder (its own copies of packaging and platformdirs) on sys.path.
 for module in (torch, transformers, ltx_core, ltx_pipelines):
     file = Path(module.__file__).resolve()
     assert file.is_relative_to(ltx25_site), f"{module.__name__} is {file}, not a file of {ltx25_site}"
     assert not (ltxtrain_site / module.__name__).exists(), f"{module.__name__} is installed in {ltxtrain_site} too"
-names = Counter(dist.metadata["Name"].lower().replace("_", "-") for dist in metadata.distributions())
+names = Counter(dist.metadata["Name"].lower().replace("_", "-") for dist in metadata.distributions(path=[str(ltxtrain_site), str(ltx25_site)]))
 twice = sorted(name for name, count in names.items() if count > 1)
-assert not twice, f"packages found twice on the path: {twice}"
+assert not twice, f"packages installed in both venvs: {twice}"
 assert Path(ltx_trainer.__file__).resolve().is_relative_to(ltxtrain_site), "ltx_trainer is not in the ltxtrain venv"
 
 # The trainer's own config model on a small video-only LoRA config of the kind a run writes: no audio block, the
