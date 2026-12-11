@@ -82,7 +82,8 @@ with tempfile.TemporaryDirectory() as folder:
     strategy = config.training_strategy
     assert strategy.lora.rank == 16 and strategy.quantization == "int8-quanto" and strategy.audio is None
     assert strategy.data.skip_audio and strategy.video.conditions[0].type == "first_frame"
-    assert tuple(strategy.data.resolution_buckets[0]) == (448, 768, 89)
+    # Given as [width, height, frames], kept by the trainer as (frames, height, width) (FlexibleDataConfig).
+    assert tuple(strategy.data.resolution_buckets[0]) == (89, 768, 448)
 
     # A check that cannot fail proves nothing: a rank below 2 must be refused by the same model.
     raw["training_strategy"]["lora"]["rank"] = 1
