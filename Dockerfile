@@ -1,5 +1,6 @@
 # The public base of the GPU job image: CUDA 12.8 runtime, a pinned Python, one base environment with torch, and one venv
-# per open-model runner (FLUX 3 Klein over the base, LTX-2.5 and Kandinsky 6 with their own torch). No weights, no job host, no runner code:
+# per open-model runner (FLUX 3 Klein over the base, LTX-2.5 and Kandinsky 6 with their own torch) and the LTX-2.5 LoRA
+# trainer's venv, which reads the LTX-2.5 venv's packages. No weights, no job host, no runner code:
 # the private repository adds those on top and pins this image by digest.
 # Every package comes from a lock with hashes; build-time checks that need only public packages run here.
 # Built by .github/workflows/build.yml and published as ghcr.io/alsami/media-studio-gpu-base.
@@ -10,7 +11,8 @@ ARG CUDA_IMAGE=nvidia/cuda:12.8.2-runtime-ubuntu24.04@sha256:7e62235c5d6f22a57ec
 
 # LTX-2's two packages at one commit of github.com/Lightricks/LTX-2: git fetches exactly that commit and the check stops
 # the build if HEAD is another, so the commit is the pin. Upstream publishes no wheels of them. The CUDA image is reused
-# (it is pulled anyway); only the two package folders leave this stage.
+# (it is pulled anyway); only the two package folders leave this stage. The LoRA trainer (B-362), packages/ltx-trainer 1.6.2,
+# is at the same commit: its folder, the repository's Apache-2.0 LICENSE and a SOURCE line leave this stage too.
 FROM ${CUDA_IMAGE} AS ltx-source
 ARG LTX_COMMIT=f0f2f8607189c78a72420b2b63cb1975b5eca179
 RUN apt-get update \
@@ -23,7 +25,10 @@ WORKDIR /src/LTX-2
 RUN git init -q \
  && git fetch -q --depth 1 https://github.com/Lightricks/LTX-2 "$LTX_COMMIT" \
  && git checkout -q FETCH_HEAD \
- && test "$(git rev-parse HEAD)" = "$LTX_COMMIT"
+ && test "$(git rev-parse HEAD)" = "$LTX_COMMIT" \
+ && grep -q '^version = "1.6.2"$' packages/ltx-trainer/pyproject.toml \
+ && grep -q 'Apache License' LICENSE \
+ && printf 'ltx-trainer 1.6.2 from https://github.com/Lightricks/LTX-2, commit %s, folder packages/ltx-trainer, licence Apache-2.0 (LICENSE of the repository)\n' "$LTX_COMMIT" > /src/LTX-2/SOURCE
 
 # Sol-Attn (B-342), NVIDIA's sparse attention kernels, at one commit of github.com/NVlabs/Sana (branch sol-engine, the
 # commit of 30 Nov 2026): the package `sol-attn` 0.5.0 is not on PyPI, only in that repository under
@@ -146,6 +151,41 @@ RUN uv venv --python /usr/local/bin/python3 /opt/media-studio-gpu/runners/kandin
       -r /opt/media-studio-gpu/runners/kandinsky6/requirements.lock \
  && /opt/media-studio-gpu/runners/kandinsky6/.venv/bin/python -c "import torch, diffusers, transformers, accelerate, av; from diffusers import Kandinsky6TI2VAPipeline, Kandinsky6SRPipeline, Kandinsky6Transformer3DModel, Kandinsky6SRTransformer3DModel, Kandinsky6SRVAE, Kandinsky6SRLatentUpscalerBank, MMAudioVAE, MMAudioVocoder, AutoencoderKLHunyuanVideo, PiflowScheduler, FlowMatchEulerDiscreteScheduler; from diffusers.utils import encode_video, export_to_video; from transformers import CLIPTextModel, CLIPTokenizer, Qwen2_5_VLForConditionalGeneration, Qwen2_5_VLProcessor; print('kandinsky6 venv ok: diffusers', diffusers.__version__, 'torch', torch.__version__, 'cuda', torch.version.cuda, 'transformers', transformers.__version__)"
 
+# The LoRA trainer's venv (B-362): ltx-trainer 1.6.2 and the packages it adds to the LTX-2.5 venv (peft, optimum-quanto,
+# bitsandbytes, wandb and the rest of requirements.in), over that venv's packages. Not a second torch (several GB in an
+# image that is pulled over Wi-Fi and at the start of every Azure run) and not packages added to the clip runner's venv
+# (that would change the environment of every clip): the venv has a file ltx25.pth that puts the LTX-2.5 venv's
+# site-packages on its path, so torch, transformers, ltx-core and ltx-pipelines are those files, once. The lock is
+# resolved with ltx25's lock as constraints and holds none of its packages. hatchling, the build backend of ltx-trainer
+# (its pyproject.toml), is in the lock, so the trainer builds from the pinned commit without an index and an unpinned
+# build environment, as ltx-core does; the pth is written first, as hatchling needs `packaging` from the LTX-2.5 venv.
+# torchcodec and the captioning packages are not installed, requirements.in says why. check.py (a file, not a line)
+# stops the build if one of ltx25's packages is another file or in the new venv too, if the trainer does not import, or
+# if its own config model does not take a small video-only LoRA config. The listing of the LTX-2.5 venv's files (names
+# and sizes) is hashed before and after: the stage must not change it. The trainer's kernels (bitsandbytes, quanto) on a
+# GPU are proven by a run on one. The licence (Apache-2.0), as for Sol-Attn, is kept under /opt/media-studio-gpu-base/.
+COPY runners/ltxtrain/requirements.lock /opt/media-studio-gpu/runners/ltxtrain/requirements.lock
+COPY runners/ltxtrain/check.py /tmp/ltxtrain/check.py
+COPY --from=ltx-source /src/LTX-2/packages/ltx-trainer /tmp/ltxtrain/ltx-trainer
+COPY --from=ltx-source /src/LTX-2/LICENSE /src/LTX-2/SOURCE /tmp/ltxtrain/
+RUN ltx25_site=/opt/media-studio-gpu/runners/ltx25/.venv/lib/python3.12/site-packages \
+ && ltxtrain_venv=/opt/media-studio-gpu/runners/ltxtrain/.venv \
+ && before="$(find "$ltx25_site" -type f -printf '%P\t%s\n' | LC_ALL=C sort | sha256sum)" \
+ && uv venv --python /usr/local/bin/python3 "$ltxtrain_venv" \
+ && printf '%s\n' "$ltx25_site" > "$ltxtrain_venv/lib/python3.12/site-packages/ltx25.pth" \
+ && uv pip install --python "$ltxtrain_venv/bin/python" --require-hashes --no-deps --only-binary :all: \
+      -r /opt/media-studio-gpu/runners/ltxtrain/requirements.lock \
+ && uv pip install --python "$ltxtrain_venv/bin/python" --no-deps --no-index --no-build-isolation \
+      /tmp/ltxtrain/ltx-trainer \
+ && mkdir -p /opt/media-studio-gpu-base/ltx-trainer \
+ && cp /tmp/ltxtrain/LICENSE /tmp/ltxtrain/SOURCE /opt/media-studio-gpu-base/ltx-trainer/ \
+ && test -s /opt/media-studio-gpu-base/ltx-trainer/LICENSE \
+ && "$ltxtrain_venv/bin/python" /tmp/ltxtrain/check.py "$ltx25_site" \
+ && after="$(find "$ltx25_site" -type f -printf '%P\t%s\n' | LC_ALL=C sort | sha256sum)" \
+ && if [ "$before" != "$after" ]; then echo "The ltxtrain stage changed the files of the ltx25 venv: $before != $after" >&2; exit 1; fi \
+ && echo "ltx25 site-packages listing unchanged: $after" \
+ && rm -rf /tmp/ltxtrain
+
 # The locks again at a fixed path, so a check in an image built on this one can compare installed versions with them,
 # and the commit of this repository the image was built from (last, so a new commit does not rebuild the layers above).
 ARG BASE_COMMIT=unknown
@@ -153,9 +193,10 @@ COPY base/requirements.lock /opt/media-studio-gpu-base/base.requirements.lock
 COPY runners/flux3klein/requirements.lock /opt/media-studio-gpu-base/flux3klein.requirements.lock
 COPY runners/ltx25/requirements.lock /opt/media-studio-gpu-base/ltx25.requirements.lock
 COPY runners/kandinsky6/requirements.lock /opt/media-studio-gpu-base/kandinsky6.requirements.lock
+COPY runners/ltxtrain/requirements.lock /opt/media-studio-gpu-base/ltxtrain.requirements.lock
 RUN echo "$BASE_COMMIT" > /opt/media-studio-gpu-base/REVISION
 
 LABEL org.opencontainers.image.title="media-studio-gpu-base" \
-      org.opencontainers.image.description="CUDA 12.8, Python 3.12 and the locked packages of the FLUX 3 Klein, LTX-2.5 and Kandinsky 6 runners. No weights." \
+      org.opencontainers.image.description="CUDA 12.8, Python 3.12 and the locked packages of the FLUX 3 Klein, LTX-2.5 and Kandinsky 6 runners and the LTX-2.5 LoRA trainer. No weights." \
       org.opencontainers.image.source="https://github.com/alsami/media-studio-gpu-base" \
       org.opencontainers.image.revision="$BASE_COMMIT"
