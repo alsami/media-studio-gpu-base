@@ -1,0 +1,29 @@
+# The LoRA trainer's own packages (B-362), over the ltx25 venv: torch, torchvision, torchaudio, transformers, ltx-core,
+# ltx-pipelines and everything else of runners/ltx25/requirements.lock come from that venv through ltx25.pth, so they are
+# not here. The list is what ltx-trainer 1.6.2 (packages/ltx-trainer/pyproject.toml of the LTX-2 commit in the
+# Dockerfile) imports when a training or its preprocessing starts, without the captioning and scene tools (openai,
+# google-genai, scenedetect-headless: ltx_trainer.captioning imports them lazily and nothing in training imports that
+# module) and without torchcodec (torchaudio.load needs it, and the trainer reads audio only when a clip has audio to
+# train on; with data.skip_audio it is never called, and the trainer's own loader catches the failure).
+peft
+optimum-quanto
+bitsandbytes
+accelerate
+av
+imageio
+imageio-ffmpeg
+opencv-python-headless
+pandas
+pydantic
+rich
+safetensors
+sentencepiece
+soundfile
+typer
+# Imported at the top of the trainer's modules, so the trainer does not import without them: wandb (ltx_trainer.trainer
+# imports wandb_logger, which imports wandb; a run keeps it disabled) and pillow-heif (ltx_trainer.preprocessing.media).
+wandb
+pillow-heif
+# The build backend of ltx-trainer (its pyproject.toml: hatchling>=1.27), so the Dockerfile builds it from the pinned commit
+# without an unpinned build environment.
+hatchling
