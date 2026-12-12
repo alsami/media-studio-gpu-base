@@ -1,0 +1,16 @@
+# Source of truth: this repository (alsami/media-studio-gpu-base).
+# The Klein LoRA trainer's venv (B-382): only what train_dreambooth_lora_flux3_klein.py needs and the flux3klein venv lacks
+# (bitsandbytes; requirements.in gives the reasons for what is left out). The venv reads flux3klein's site-packages through a
+# file flux3klein.pth, and that venv reads the base environment's: torch 2.10.0, diffusers 0.43.0, transformers, accelerate,
+# peft and every other package of the two locks are there, once. Every package with its hashes, installed with
+# --require-hashes --no-deps. Resolved with the base lock and flux3klein's lock as the constraints, so no package of either
+# is locked again at another version, and with every package of those two locks left out of this one (--no-emit-package).
+# Made with, in this folder:
+# uv pip compile requirements.in -c <(cat ../../base/requirements.lock ../flux3klein/requirements.lock | sed -n 's/^\([A-Za-z0-9_.-]*==[^ ]*\) \\$/\1/p') $(cat ../../base/requirements.lock ../flux3klein/requirements.lock | sed -n 's/^\([A-Za-z0-9_.-]*\)==.* \\$/--no-emit-package \1/p' | tr '\n' ' ') --no-sources --generate-hashes --python-version 3.12 --python-platform x86_64-manylinux_2_28 --only-binary :all: --no-header --no-annotate
+# Made on 12 Dec 2026. Change the base lock or flux3klein's lock and this one must be made again.
+bitsandbytes==0.51.0 \
+    --hash=sha256:3b9afa68cbcc62336bb4395af91f5ca4f8fd08ffdf8aee09891063411c761eda \
+    --hash=sha256:93134af58ea791c372a9f6cfc63b63ca375d88956e21b87ed15ea61c37540a5f \
+    --hash=sha256:9ba3e1fdb5744408447501cdd47f65a348fe32701f4e93dc15e4896bff678fe4 \
+    --hash=sha256:e4b144f135cdab7d3bb0ca9deca9522d1a5736f636091352d5f1e0f30202c037 \
+    --hash=sha256:e512a66bf8d0f9854a8e579c43be8e427a8097bd5c3cb04abb8bbf1dee907064
