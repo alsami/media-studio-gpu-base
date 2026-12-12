@@ -22,6 +22,7 @@ flux3train_site = Path(sys.prefix).resolve() / "lib" / f"python{sys.version_info
 
 import accelerate
 import bitsandbytes
+import datasets
 import diffusers
 import peft
 import torch
@@ -41,6 +42,7 @@ for module, expected in zip((torch, diffusers, transformers, accelerate, peft), 
 for module in (diffusers, transformers, accelerate, peft):
     assert Path(module.__file__).resolve().is_relative_to(flux3klein_site), f"{module.__name__} is not a file of {flux3klein_site}"
 assert Path(bitsandbytes.__file__).resolve().is_relative_to(flux3train_site), "bitsandbytes is not in the flux3train venv"
+assert Path(datasets.__file__).resolve().is_relative_to(flux3train_site), "datasets is not in the flux3train venv"
 assert torch.__version__.startswith("2.10.0"), f"torch {torch.__version__} is not the base environment's 2.10.0"
 assert diffusers.__version__ == "0.43.0", f"diffusers {diffusers.__version__}: the script's check_min_version is set to 0.43.0"
 
@@ -52,6 +54,10 @@ assert not twice, f"packages installed in both venvs: {twice}"
 
 # The 8-bit AdamW that --use_8bit_adam takes, which the script reaches as bnb.optim.AdamW8bit.
 assert hasattr(bitsandbytes.optim, "AdamW8bit"), "bitsandbytes has no optim.AdamW8bit"
+
+# The script's --dataset_name path (per-picture captions from a metadata.jsonl) imports load_dataset from datasets.
+from datasets import load_dataset
+assert callable(load_dataset), "datasets has no load_dataset"
 
 # The script as a program: --help runs its own imports (diffusers, peft, the Flux 3 classes), its check_min_version and
 # its argument parser, and must exit 0.
@@ -122,6 +128,7 @@ print(
     "diffusers", diffusers.__version__,
     "peft", peft.__version__,
     "bitsandbytes", bitsandbytes.__version__,
+    "datasets", datasets.__version__,
     "accelerate", accelerate.__version__,
     "transformers", transformers.__version__,
     "torch", torch.__version__, torch.__file__,
