@@ -83,12 +83,16 @@ RUN uv python install 3.12.13 \
 # FLUX 3 Image Klein's packages, each with its hash and without resolving (--no-deps): the lock is complete over the
 # base. The check proves at build time what was read only in the source: diffusers 0.43.0 has the distilled FLUX 3
 # blocks, transformers has the classes they import, and the prompt upsampler's block can be removed. No weights are
-# needed for that.
+# needed for that. peft is there for Diffusers' LoRA loader (B-380): check.py imports it and reads two tiny made-up
+# LoRA files in both key layouts through Flux3LoraLoaderMixin.lora_state_dict.
 COPY runners/flux3klein/requirements.lock /opt/media-studio-gpu/runners/flux3klein/requirements.lock
+COPY runners/flux3klein/check.py /tmp/flux3klein-check.py
 RUN uv venv --python /usr/local/bin/python3 --system-site-packages /opt/media-studio-gpu/runners/flux3klein/.venv \
  && uv pip install --python /opt/media-studio-gpu/runners/flux3klein/.venv/bin/python --require-hashes --no-deps --only-binary :all: \
       -r /opt/media-studio-gpu/runners/flux3klein/requirements.lock \
- && /opt/media-studio-gpu/runners/flux3klein/.venv/bin/python -c "import torchvision; from diffusers.modular_pipelines import Flux3DistilledAutoBlocks; blocks = Flux3DistilledAutoBlocks(); blocks.sub_blocks.pop('prompt_upsampler'); print('flux3klein blocks', list(blocks.sub_blocks), 'torchvision', torchvision.__version__)"
+ && /opt/media-studio-gpu/runners/flux3klein/.venv/bin/python -c "import torchvision; from diffusers.modular_pipelines import Flux3DistilledAutoBlocks; blocks = Flux3DistilledAutoBlocks(); blocks.sub_blocks.pop('prompt_upsampler'); print('flux3klein blocks', list(blocks.sub_blocks), 'torchvision', torchvision.__version__)" \
+ && /opt/media-studio-gpu/runners/flux3klein/.venv/bin/python /tmp/flux3klein-check.py \
+ && rm /tmp/flux3klein-check.py
 
 # LTX-2.5's runner in a venv of its own, not over the base: LTX-2 is developed on a newer torch than the base's 2.10.0,
 # and PyPI's torch 2.13.0 is built for CUDA 13.0, which the A100 hosts' driver 580 supports. The lock first, each
