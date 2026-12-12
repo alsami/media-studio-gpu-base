@@ -1,0 +1,4 @@
+repository https://github.com/huggingface/diffusers
+commit c09288269fc9aa6902686dc29c38ef6af77c8d65
+path examples/dreambooth/train_dreambooth_lora_flux3_klein.py
+change check_min_version("0.44.0.dev0") -> check_min_version("0.43.0"), and a note after the licence header
