@@ -3,6 +3,7 @@
 !Dockerfile
 !base/requirements.lock
 !runners/flux3klein/requirements.lock
+!runners/flux3klein/check.py
 !runners/ltx25/requirements.in
 !runners/ltx25/requirements.lock
 !runners/ltx25/compiler_check.c
