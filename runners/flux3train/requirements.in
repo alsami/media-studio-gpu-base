@@ -5,10 +5,14 @@
 # in the Dockerfile) needs that those two locks lack, read from the imports of the script:
 #   - bitsandbytes: imported only for --use_8bit_adam (`import bitsandbytes as bnb`) and by diffusers'
 #     BitsAndBytesConfig for --bnb_quantization_config_path; the recipe uses the 8-bit AdamW.
+#   - datasets: `from datasets import load_dataset`, which the script runs for --dataset_name. The runner (B-383) gives a
+#     folder of images with a metadata.jsonl, so every picture has its own caption; --instance_data_dir would give one
+#     prompt to all of them.
 # Left out on purpose, each one is imported only where the script uses it:
 #   - tensorboard: the default of --report_to. accelerate drops a tracker whose package is missing with a debug message
 #     (tracking.filter_trackers), so the training starts without it; the runner reports its own progress lines.
 #   - wandb: only with --report_to wandb (the script imports it when diffusers finds it).
-#   - prodigyopt (--optimizer prodigy), datasets (--dataset_name), torchao (--do_fp8_training) and ftfy (named in the
+#   - prodigyopt (--optimizer prodigy), torchao (--do_fp8_training) and ftfy (named in the
 #     script's header only, never imported).
 bitsandbytes
+datasets
