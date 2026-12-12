@@ -10,3 +10,8 @@
 !runners/kandinsky6/requirements.lock
 !runners/ltxtrain/requirements.lock
 !runners/ltxtrain/check.py
+!runners/flux3train/requirements.lock
+!runners/flux3train/check.py
+!runners/flux3train/train_dreambooth_lora_flux3_klein.py
+!runners/flux3train/LICENSE
+!runners/flux3train/SOURCE
