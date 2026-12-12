@@ -1,4 +1,7 @@
+# peft: the lock was made with the previous lock's pins as extra constraints (-c on a copy of the lines before the change, without hashes), so that
+# only peft is added and no version of an existing package moves; its own dependencies were all in the lock already.
 diffusers==0.43.0
 transformers==5.23.0
 accelerate==1.15.0
 torchvision==0.25.0
+peft==0.22.0
