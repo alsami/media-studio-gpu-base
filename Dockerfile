@@ -1,6 +1,6 @@
 # The public base of the GPU job image: CUDA 12.8 runtime, a pinned Python, one base environment with torch, and one venv
-# per open-model runner (FLUX 3 Klein over the base, LTX-2.5 and Kandinsky 6 with their own torch) and the LTX-2.5 LoRA
-# trainer's venv, which reads the LTX-2.5 venv's packages. No weights, no job host, no runner code:
+# per open-model runner (FLUX 3 Klein over the base, LTX-2.5 and Kandinsky 6 with their own torch) and the LoRA trainers'
+# venvs: the LTX-2.5 one reads the LTX-2.5 venv's packages, the Klein one the Klein venv's. No weights, no job host, no runner code:
 # the private repository adds those on top and pins this image by digest.
 # Every package comes from a lock with hashes; build-time checks that need only public packages run here.
 # Built by .github/workflows/build.yml and published as ghcr.io/alsami/media-studio-gpu-base.
@@ -190,6 +190,35 @@ RUN ltx25_site=/opt/media-studio-gpu/runners/ltx25/.venv/lib/python3.12/site-pac
  && echo "ltx25 site-packages listing unchanged: $after" \
  && rm -rf /tmp/ltxtrain
 
+# The Klein LoRA trainer's venv (B-382): Diffusers' script train_dreambooth_lora_flux3_klein.py, copied in at a pinned
+# commit (runners/flux3train, with its Apache-2.0 LICENSE and a SOURCE note; its one change is the check_min_version line,
+# which asks for the unreleased 0.44.0.dev0 and reads the installed 0.43.0 here), and the packages it adds to the flux3klein
+# venv (bitsandbytes; requirements.in says what is left out and why). The venv has no packages of its own beyond that:
+# a file flux3klein.pth puts the flux3klein venv's site-packages on its path (diffusers, transformers, accelerate, peft,
+# torchvision) and --system-site-packages gives it the base environment's torch 2.10.0, the way flux3klein sees it, so
+# nothing is installed twice, and nothing is added to the Klein runner's venv (that would change the environment of
+# every still). check.py stops the build if one of those packages is another file than the flux3klein venv's or is
+# installed in both venvs, if the script's --help or its argument parser on the options of our recipe fails (the script is
+# run on the CPU, nothing is started), or if bitsandbytes does not import. The listing of the flux3klein venv's files (names
+# and sizes) is hashed before and after: the stage must not change it. What no GPU shows (bitsandbytes' kernels on
+# sm_120, the training itself) is left to a run on one.
+COPY runners/flux3train/requirements.lock /opt/media-studio-gpu/runners/flux3train/requirements.lock
+COPY runners/flux3train/check.py /tmp/flux3train/check.py
+COPY runners/flux3train/train_dreambooth_lora_flux3_klein.py runners/flux3train/LICENSE runners/flux3train/SOURCE /opt/media-studio-gpu-base/flux3train/
+RUN flux3klein_site=/opt/media-studio-gpu/runners/flux3klein/.venv/lib/python3.12/site-packages \
+ && flux3train_venv=/opt/media-studio-gpu/runners/flux3train/.venv \
+ && before="$(find "$flux3klein_site" -type f -printf '%P\t%s\n' | LC_ALL=C sort | sha256sum)" \
+ && uv venv --python /usr/local/bin/python3 --system-site-packages "$flux3train_venv" \
+ && printf '%s\n' "$flux3klein_site" > "$flux3train_venv/lib/python3.12/site-packages/flux3klein.pth" \
+ && uv pip install --python "$flux3train_venv/bin/python" --require-hashes --no-deps --only-binary :all: \
+      -r /opt/media-studio-gpu/runners/flux3train/requirements.lock \
+ && test -s /opt/media-studio-gpu-base/flux3train/LICENSE \
+ && "$flux3train_venv/bin/python" /tmp/flux3train/check.py "$flux3klein_site" /opt/media-studio-gpu-base/flux3train/train_dreambooth_lora_flux3_klein.py \
+ && after="$(find "$flux3klein_site" -type f -printf '%P\t%s\n' | LC_ALL=C sort | sha256sum)" \
+ && if [ "$before" != "$after" ]; then echo "The flux3train stage changed the files of the flux3klein venv: $before != $after" >&2; exit 1; fi \
+ && echo "flux3klein site-packages listing unchanged: $after" \
+ && rm -rf /tmp/flux3train
+
 # The locks again at a fixed path, so a check in an image built on this one can compare installed versions with them,
 # and the commit of this repository the image was built from (last, so a new commit does not rebuild the layers above).
 ARG BASE_COMMIT=unknown
@@ -198,9 +227,10 @@ COPY runners/flux3klein/requirements.lock /opt/media-studio-gpu-base/flux3klein.
 COPY runners/ltx25/requirements.lock /opt/media-studio-gpu-base/ltx25.requirements.lock
 COPY runners/kandinsky6/requirements.lock /opt/media-studio-gpu-base/kandinsky6.requirements.lock
 COPY runners/ltxtrain/requirements.lock /opt/media-studio-gpu-base/ltxtrain.requirements.lock
+COPY runners/flux3train/requirements.lock /opt/media-studio-gpu-base/flux3train.requirements.lock
 RUN echo "$BASE_COMMIT" > /opt/media-studio-gpu-base/REVISION
 
 LABEL org.opencontainers.image.title="media-studio-gpu-base" \
-      org.opencontainers.image.description="CUDA 12.8, Python 3.12 and the locked packages of the FLUX 3 Klein, LTX-2.5 and Kandinsky 6 runners and the LTX-2.5 LoRA trainer. No weights." \
+      org.opencontainers.image.description="CUDA 12.8, Python 3.12 and the locked packages of the FLUX 3 Klein, LTX-2.5 and Kandinsky 6 runners and the LTX-2.5 and FLUX 3 Klein LoRA trainers. No weights." \
       org.opencontainers.image.source="https://github.com/alsami/media-studio-gpu-base" \
       org.opencontainers.image.revision="$BASE_COMMIT"
