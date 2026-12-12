@@ -1,0 +1,14 @@
+# The Klein LoRA trainer's own packages (B-382), over the flux3klein venv: torch (2.10.0, from the base environment),
+# diffusers 0.43.0, transformers, accelerate, peft, torchvision, huggingface-hub, numpy, pillow, tqdm and everything else
+# of runners/flux3klein/requirements.lock and base/requirements.lock come from there through flux3klein.pth and the
+# base's site-packages, so they are not here. The list is what train_dreambooth_lora_flux3_klein.py (at the commit named
+# in the Dockerfile) needs that those two locks lack, read from the imports of the script:
+#   - bitsandbytes: imported only for --use_8bit_adam (`import bitsandbytes as bnb`) and by diffusers'
+#     BitsAndBytesConfig for --bnb_quantization_config_path; the recipe uses the 8-bit AdamW.
+# Left out on purpose, each one is imported only where the script uses it:
+#   - tensorboard: the default of --report_to. accelerate drops a tracker whose package is missing with a debug message
+#     (tracking.filter_trackers), so the training starts without it; the runner reports its own progress lines.
+#   - wandb: only with --report_to wandb (the script imports it when diffusers finds it).
+#   - prodigyopt (--optimizer prodigy), datasets (--dataset_name), torchao (--do_fp8_training) and ftfy (named in the
+#     script's header only, never imported).
+bitsandbytes
