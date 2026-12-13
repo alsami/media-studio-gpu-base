@@ -225,14 +225,15 @@ RUN flux3klein_site=/opt/media-studio-gpu/runners/flux3klein/.venv/lib/python3.1
 # the base's 3.12 (same /opt/python, same way), not on /usr/local/bin/python3, and without --system-site-packages: bpy
 # brings its own libraries, Cycles kernels (sm_120 for Blackwell, OptiX) and OpenImageDenoise, and needs numpy below 2.0,
 # which the base's packages do not give. Cycles loads the driver's libcuda at run time, so no CUDA toolkit is needed.
-# The shared libraries bpy links that the base image does not have are the X11 ones of its __init__.so (libX11, libXi,
-# libXrender, libXfixes) and libxkbcommon; readelf on the wheel's .so files shows no other one outside the wheel's own
-# bpy/lib, except libcuda (the driver) and the GPU backends of OpenImageDenoise for AMD and Intel (loaded only if used).
+# The shared libraries bpy needs that the base image does not have: the X11 ones of its __init__.so (libX11, libXi,
+# libXrender, libXfixes) and libxkbcommon, and those that importing bpy loads at run time (libSM first, the build said
+# so; libICE, libXext, libXt, libXxf86vm, libGL and libEGL with it, as Blender's Linux build lists them).
 # The check imports bpy, enables Cycles, requires its CUDA and OptiX backends and the sm_120 kernel file, which needs no GPU.
 COPY runners/blender/requirements.lock /opt/media-studio-gpu/runners/blender/requirements.lock
 COPY runners/blender/check.py /tmp/blender-check.py
 RUN apt-get update \
  && apt-get install -y --no-install-recommends libx11-6 libxi6 libxrender1 libxfixes3 libxkbcommon0 \
+      libsm6 libice6 libxext6 libxt6 libxxf86vm1 libgl1 libegl1 \
  && rm -rf /var/lib/apt/lists/* \
  && uv python install 3.11.15 \
  && uv venv --python 3.11.15 /opt/media-studio-gpu/runners/blender/.venv \
