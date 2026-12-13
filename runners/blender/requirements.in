@@ -1,0 +1,7 @@
+# Blender as a Python module (bpy), for a runner that renders .blend scenes with Cycles on the GPU. PyPI's bpy wheels
+# bundle Blender's own libraries, its Cycles kernels and the CUDA/OptiX loader; they are built for CPython 3.11 only
+# (requires-python ==3.11.*), so this venv has its own Python 3.11, not the base's 3.12.
+# 4.5.17 is the newest patch of the 4.5 LTS line on PyPI (checked 13 Dec 2026). Blender 4.4 is the first release
+# with Blackwell (sm_120) support in Cycles, which the RTX 5090 needs. No torch and no CUDA toolkit in this venv.
+# bpy needs numpy below 2.0, which the resolver takes from this line; numpy, requests and zstandard come with it.
+bpy==4.5.17

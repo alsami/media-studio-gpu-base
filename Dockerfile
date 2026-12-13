@@ -1,7 +1,8 @@
 # The public base of the GPU job image: CUDA 12.8 runtime, a pinned Python, one base environment with torch, and one venv
 # per open-model runner (FLUX 3 Klein over the base, LTX-2.5 and Kandinsky 6 with their own torch) and the LoRA trainers'
-# venvs: the LTX-2.5 one reads the LTX-2.5 venv's packages, the Klein one the Klein venv's. No weights, no job host, no runner code:
-# the private repository adds those on top and pins this image by digest.
+# venvs: the LTX-2.5 one reads the LTX-2.5 venv's packages, the Klein one the Klein venv's. One more venv holds Blender's
+# bpy on its own Python 3.11. No weights, no job host, no runner code: the private repository adds those on top and pins
+# this image by digest.
 # Every package comes from a lock with hashes; build-time checks that need only public packages run here.
 # Built by .github/workflows/build.yml and published as ghcr.io/alsami/media-studio-gpu-base.
 
@@ -219,6 +220,27 @@ RUN flux3klein_site=/opt/media-studio-gpu/runners/flux3klein/.venv/lib/python3.1
  && echo "flux3klein site-packages listing unchanged: $after" \
  && rm -rf /tmp/flux3train
 
+# Blender's runner (bpy, Blender as a Python module, 4.5 LTS; Cycles renders .blend scenes on the GPU) in a venv of its
+# own: PyPI's bpy wheels are built for CPython 3.11 only, so the venv is made on a Python 3.11 that uv installs next to
+# the base's 3.12 (same /opt/python, same way), not on /usr/local/bin/python3, and without --system-site-packages: bpy
+# brings its own libraries, Cycles kernels (sm_120 for Blackwell, OptiX) and OpenImageDenoise, and needs numpy below 2.0,
+# which the base's packages do not give. Cycles loads the driver's libcuda at run time, so no CUDA toolkit is needed.
+# The shared libraries bpy links that the base image does not have are the X11 ones of its __init__.so (libX11, libXi,
+# libXrender, libXfixes) and libxkbcommon; readelf on the wheel's .so files shows no other one outside the wheel's own
+# bpy/lib, except libcuda (the driver) and the GPU backends of OpenImageDenoise for AMD and Intel (loaded only if used).
+# The check imports bpy, enables Cycles, requires its CUDA and OptiX backends and the sm_120 kernel file, which needs no GPU.
+COPY runners/blender/requirements.lock /opt/media-studio-gpu/runners/blender/requirements.lock
+COPY runners/blender/check.py /tmp/blender-check.py
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends libx11-6 libxi6 libxrender1 libxfixes3 libxkbcommon0 \
+ && rm -rf /var/lib/apt/lists/* \
+ && uv python install 3.11.15 \
+ && uv venv --python 3.11.15 /opt/media-studio-gpu/runners/blender/.venv \
+ && uv pip install --python /opt/media-studio-gpu/runners/blender/.venv/bin/python --require-hashes --no-deps --only-binary :all: \
+      -r /opt/media-studio-gpu/runners/blender/requirements.lock \
+ && /opt/media-studio-gpu/runners/blender/.venv/bin/python /tmp/blender-check.py \
+ && rm /tmp/blender-check.py
+
 # The locks again at a fixed path, so a check in an image built on this one can compare installed versions with them,
 # and the commit of this repository the image was built from (last, so a new commit does not rebuild the layers above).
 ARG BASE_COMMIT=unknown
@@ -228,9 +250,10 @@ COPY runners/ltx25/requirements.lock /opt/media-studio-gpu-base/ltx25.requiremen
 COPY runners/kandinsky6/requirements.lock /opt/media-studio-gpu-base/kandinsky6.requirements.lock
 COPY runners/ltxtrain/requirements.lock /opt/media-studio-gpu-base/ltxtrain.requirements.lock
 COPY runners/flux3train/requirements.lock /opt/media-studio-gpu-base/flux3train.requirements.lock
+COPY runners/blender/requirements.lock /opt/media-studio-gpu-base/blender.requirements.lock
 RUN echo "$BASE_COMMIT" > /opt/media-studio-gpu-base/REVISION
 
 LABEL org.opencontainers.image.title="media-studio-gpu-base" \
-      org.opencontainers.image.description="CUDA 12.8, Python 3.12 and the locked packages of the FLUX 3 Klein, LTX-2.5 and Kandinsky 6 runners and the LTX-2.5 and FLUX 3 Klein LoRA trainers. No weights." \
+      org.opencontainers.image.description="CUDA 12.8, Python 3.12 and the locked packages of the FLUX 3 Klein, LTX-2.5 and Kandinsky 6 and Blender runners and the LTX-2.5 and FLUX 3 Klein LoRA trainers. No weights." \
       org.opencontainers.image.source="https://github.com/alsami/media-studio-gpu-base" \
       org.opencontainers.image.revision="$BASE_COMMIT"
