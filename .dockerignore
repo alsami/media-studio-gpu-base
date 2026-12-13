@@ -15,3 +15,5 @@
 !runners/flux3train/train_dreambooth_lora_flux3_klein.py
 !runners/flux3train/LICENSE
 !runners/flux3train/SOURCE
+!runners/blender/requirements.lock
+!runners/blender/check.py
