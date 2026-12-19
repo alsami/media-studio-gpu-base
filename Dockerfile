@@ -1,7 +1,7 @@
 # The public base of the GPU job image: CUDA 12.8 runtime, a pinned Python, one base environment with torch, and one venv
 # per open-model runner (FLUX 3 Klein over the base, LTX-2.5 and Kandinsky 6 with their own torch) and the LoRA trainers'
 # venvs: the LTX-2.5 one reads the LTX-2.5 venv's packages, the Klein one the Klein venv's. One more venv holds Blender's
-# bpy on its own Python 3.11. No weights, no job host, no runner code: the private repository adds those on top and pins
+# bpy 5.3.1 on its own Python 3.13, and the Blender Skills' scripts beside it. No weights, no job host, no runner code: the private repository adds those on top and pins
 # this image by digest.
 # Every package comes from a lock with hashes; build-time checks that need only public packages run here.
 # Built by .github/workflows/build.yml and published as ghcr.io/alsami/media-studio-gpu-base.
@@ -51,6 +51,25 @@ RUN git init -q \
  && test -f techniques/sparse_backends/pyproject.toml \
  && grep -q 'Apache-2.0' README.md \
  && printf 'sol-attn from https://github.com/NVlabs/Sana, commit %s, folder techniques/sparse_backends\n' "$SOL_COMMIT" > /src/Sana/SOURCE
+
+# The Blender Skills (github.com/EL4CTEO/blender-skills, MIT): the skills tree and the licence at one commit, the same pin
+# as LTX-2: git fetches exactly that commit and the check stops the build if HEAD is another. Only skills/ and LICENSE
+# leave this stage, with a SOURCE line. The scripts are data here: nothing of the repository is run.
+FROM ${CUDA_IMAGE} AS blender-skills-source
+ARG BLENDER_SKILLS_COMMIT=164b01d081a3a45920402b527c0dddb4b02a3b14
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends git ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+WORKDIR /src/blender-skills
+RUN git init -q \
+ && git fetch -q --depth 1 https://github.com/EL4CTEO/blender-skills "$BLENDER_SKILLS_COMMIT" \
+ && git checkout -q FETCH_HEAD \
+ && test "$(git rev-parse HEAD)" = "$BLENDER_SKILLS_COMMIT" \
+ && test -d skills \
+ && grep -q 'MIT License' LICENSE \
+ && mkdir /out \
+ && cp -r skills LICENSE /out/ \
+ && printf 'blender-skills from https://github.com/EL4CTEO/blender-skills, commit %s, folders skills/ and LICENSE (MIT)\n' "$BLENDER_SKILLS_COMMIT" > /out/SOURCE
 
 FROM ${CUDA_IMAGE}
 
@@ -220,26 +239,34 @@ RUN flux3klein_site=/opt/media-studio-gpu/runners/flux3klein/.venv/lib/python3.1
  && echo "flux3klein site-packages listing unchanged: $after" \
  && rm -rf /tmp/flux3train
 
-# Blender's runner (bpy, Blender as a Python module, 4.5 LTS; Cycles renders .blend scenes on the GPU) in a venv of its
-# own: PyPI's bpy wheels are built for CPython 3.11 only, so the venv is made on a Python 3.11 that uv installs next to
-# the base's 3.12 (same /opt/python, same way), not on /usr/local/bin/python3, and without --system-site-packages: bpy
-# brings its own libraries, Cycles kernels (sm_120 for Blackwell, OptiX) and OpenImageDenoise, and needs numpy below 2.0,
-# which the base's packages do not give. Cycles loads the driver's libcuda at run time, so no CUDA toolkit is needed.
+# Blender's runner (bpy 5.3.1, Blender as a Python module; Cycles renders .blend scenes on the GPU) in a venv of its own:
+# the bpy wheel is built for CPython 3.13 only, so the venv is made on a Python 3.13 that uv installs next to the base's
+# 3.12 (same /opt/python, same way), not on /usr/local/bin/python3, and without --system-site-packages: bpy brings its own
+# libraries, Cycles kernels (sm_120 for Blackwell, OptiX), OpenImageDenoise and Rigify, and needs numpy 2.2 or newer, which
+# the base's packages do not give. Cycles loads the driver's libcuda at run time, so no CUDA toolkit is needed.
+# 3.13.18 is the newest 3.13 patch that uv 0.13.8 lists (uv python list --all-versions, 19 Dec 2026).
+# UV_EXTRA_INDEX_URL is set for the install step only: 5.3 is outside PyPI's LTS window, so PyPI may drop 5.3.1, and the
+# lock was made against this index too; the hash in the lock is checked either way.
 # The shared libraries bpy needs that the base image does not have: the X11 ones of its __init__.so (libX11, libXi,
 # libXrender, libXfixes) and libxkbcommon, and those that importing bpy loads at run time (libSM first, the build said
-# so; libICE, libXext, libXt, libXxf86vm, libGL and libEGL with it, as Blender's Linux build lists them).
-# The check imports bpy, enables Cycles, requires its CUDA and OptiX backends and the sm_120 kernel file, which needs no GPU.
+# so; libICE, libXext, libXt, libXxf86vm, libGL and libEGL with it, as Blender's Linux build lists them). The list is the
+# one of the 4.5 build; the 5.3.1 wheel's import was checked outside the image only, so a missing library shows in the build.
+# The skills tree (28 skills, their scripts and the licence, with a SOURCE line naming the commit) is copied before the
+# check, which counts 28 SKILL.md and 45 tool files. The check imports bpy, enables Cycles and Rigify, requires its CUDA and
+# OptiX backends and the sm_120 kernel file, which needs no GPU.
 COPY runners/blender/requirements.lock /opt/media-studio-gpu/runners/blender/requirements.lock
 COPY runners/blender/check.py /tmp/blender-check.py
+COPY --from=blender-skills-source /out/ /opt/media-studio-gpu/blender-skills/
 RUN apt-get update \
  && apt-get install -y --no-install-recommends libx11-6 libxi6 libxrender1 libxfixes3 libxkbcommon0 \
       libsm6 libice6 libxext6 libxt6 libxxf86vm1 libgl1 libegl1 \
  && rm -rf /var/lib/apt/lists/* \
- && uv python install 3.11.15 \
- && uv venv --python 3.11.15 /opt/media-studio-gpu/runners/blender/.venv \
- && uv pip install --python /opt/media-studio-gpu/runners/blender/.venv/bin/python --require-hashes --no-deps --only-binary :all: \
+ && uv python install 3.13.18 \
+ && uv venv --python 3.13.18 /opt/media-studio-gpu/runners/blender/.venv \
+ && UV_EXTRA_INDEX_URL=https://download.blender.org/pypi/ \
+    uv pip install --python /opt/media-studio-gpu/runners/blender/.venv/bin/python --require-hashes --no-deps --only-binary :all: \
       -r /opt/media-studio-gpu/runners/blender/requirements.lock \
- && /opt/media-studio-gpu/runners/blender/.venv/bin/python /tmp/blender-check.py \
+ && /opt/media-studio-gpu/runners/blender/.venv/bin/python /tmp/blender-check.py /opt/media-studio-gpu/blender-skills \
  && rm /tmp/blender-check.py
 
 # The locks again at a fixed path, so a check in an image built on this one can compare installed versions with them,
