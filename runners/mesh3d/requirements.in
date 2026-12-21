@@ -1,0 +1,46 @@
+# The mesh runner's packages (B-621): TRELLIS.2-4B turns a picture into a mesh. The venv is made over the base
+# environment (--system-site-packages), so torch 2.10.0 for CUDA 12.8 and Triton 3.6.0 are the base's, once; the base's
+# packages are pinned through it (-c) and left out of the lock. TRELLIS.2's trellis2/ package (it has no setup.py) and the
+# three CUDA extensions (o-voxel, CuMesh, FlexGEMM) are not here: the Dockerfile copies trellis2/ and builds the
+# extensions from pinned commits. The list was read from the imports of trellis2/ at that commit, on the path the
+# image-to-3D pipeline takes (trellis2.pipelines.trellis2_image_to_3d, its models, samplers, rembg and representations),
+# and of the three extensions' Python packages.
+#
+# Not here, on purpose:
+#   - nvdiffrast and nvdiffrec: non-commercial licences (research or evaluation only). TRELLIS.2 uses them for UV textures,
+#     its texturing pipeline and its renderers; the runner takes none of those, and the Dockerfile removes o-voxel's import
+#     of `postprocess`, the one module on the pipeline's path that imports nvdiffrast at the top.
+#   - RMBG-2.0 (briaai, CC BY-NC): the runner names BiRefNet (MIT) in its own pipeline.json instead.
+#   - flash-attn: TRELLIS.2's default attention; its source build is long and failed for sm_120 with CUDA 12.8 (flash-attention
+#     #2361). The runner sets ATTN_BACKEND=xformers. flash-attn 2.8.3 is the fallback if xformers fails on the box.
+#   - spconv, torchsparse: other sparse convolution backends; FlexGEMM is the default (SPARSE_CONV_BACKEND unset).
+#   - utils3d, lpips, pandas, matplotlib: imported only by TRELLIS.2's trainers, datasets and renderers.
+
+# xformers: the attention backend (ATTN_BACKEND=xformers, SPARSE_ATTN_BACKEND=xformers). 0.0.34 is the last release whose
+# wheel carries its own kernels and pins torch==2.10.0, the base's torch; 0.0.35 and 0.0.36 need torch>=2.10 and take
+# their kernels from `mslk`, which PyPI has only as an empty placeholder.
+xformers==0.0.34
+# transformers: DINOv3ViTModel (the image conditioner) and AutoModelForImageSegmentation (BiRefNet). 5.23.0 is the version
+# the flux3klein venv uses; its DINOv3ViTModel keeps the layers under .model.layer, which the Dockerfile's patch of
+# trellis2/ follows.
+transformers==5.23.0
+# torchvision: the conditioner's and BiRefNet's transforms, BiRefNet's backbones and deform_conv2d. 0.25.0 is the build
+# for torch 2.10.0, the version flux3klein uses.
+torchvision==0.25.0
+# o-voxel, trellis2's samplers and mesh I/O.
+easydict
+tqdm
+trimesh
+plyfile
+zstandard
+pillow
+numpy
+# BiRefNet's remote code (birefnet.py of ZhengPeng7/BiRefNet at the pinned revision) imports these at the top;
+# transformers refuses to load remote code whose imports are missing.
+timm
+kornia
+einops
+# The mesh field `extraction: voxel` (marching cubes on the voxels, on the CPU) and the pictures the runner reads.
+scipy
+scikit-image
+opencv-python-headless
