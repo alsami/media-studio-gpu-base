@@ -17,3 +17,5 @@
 !runners/flux3train/SOURCE
 !runners/blender/requirements.lock
 !runners/blender/check.py
+!runners/mesh3d/requirements.lock
+!runners/mesh3d/check.py
