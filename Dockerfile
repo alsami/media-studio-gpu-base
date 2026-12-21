@@ -1,7 +1,9 @@
 # The public base of the GPU job image: CUDA 12.8 runtime, a pinned Python, one base environment with torch, and one venv
 # per open-model runner (FLUX 3 Klein over the base, LTX-2.5 and Kandinsky 6 with their own torch) and the LoRA trainers'
 # venvs: the LTX-2.5 one reads the LTX-2.5 venv's packages, the Klein one the Klein venv's. One more venv holds Blender's
-# bpy 5.3.1 on its own Python 3.13, and the Blender Skills' scripts beside it. No weights, no job host, no runner code: the private repository adds those on top and pins
+# bpy 5.3.1 on its own Python 3.13, and the Blender Skills' scripts beside it. The mesh runner's venv (TRELLIS.2) is over
+# the base too, with o-voxel, CuMesh and FlexGEMM built for sm_120 in a builder stage; nvdiffrast and nvdiffrec are never
+# in the image (non-commercial). No weights, no job host, no runner code: the private repository adds those on top and pins
 # this image by digest.
 # Every package comes from a lock with hashes; build-time checks that need only public packages run here.
 # Built by .github/workflows/build.yml and published as ghcr.io/alsami/media-studio-gpu-base.
@@ -70,6 +72,102 @@ RUN git init -q \
  && mkdir /out \
  && cp -r skills LICENSE /out/ \
  && printf 'blender-skills from https://github.com/EL4CTEO/blender-skills, commit %s, folders skills/ and LICENSE (MIT)\n' "$BLENDER_SKILLS_COMMIT" > /out/SOURCE
+
+# TRELLIS.2 (B-621, the mesh runner) and its two CUDA libraries at one commit each, the same pin as LTX-2: git fetches
+# exactly that commit and the check stops the build if HEAD is another; the commits are those of 21 Dec 2026. All three
+# are MIT. TRELLIS.2's one submodule (Eigen, headers of o-voxel) is fetched at the commit TRELLIS.2 names for it.
+# The sources are patched here, each patch checked with grep, so the image holds nothing non-commercial:
+#   - o-voxel: o_voxel/__init__.py no longer imports `postprocess`, and that module is removed. It imports nvdiffrast at
+#     the top (non-commercial, research or evaluation only), and the pipeline imports o_voxel.convert, which would load it.
+#   - CuMesh is built without its cubvh submodule (not fetched, its extension removed from setup.py, `bvh` and `remeshing`
+#     removed from the package): cubvh's BVH comes from instant-ngp and carries NVIDIA's non-commercial licence
+#     (third_party/cubvh/LICENSE_NVIDIA). Only CuMesh's remesh uses it, which the runner never calls; the pipeline uses
+#     CuMesh's own fill_holes and simplify.
+#   - trellis2/: transformers 5 moved DINOv3ViTModel's layers to .model.layer; the conditioner (and the trainer's copy of
+#     it) read .layer, so both read .model.layer now (TRELLIS.2 issue #143). check.py runs the patched code on a tiny model.
+# Out of this stage: the three source trees for the builder, and trellis2/ (it has no setup.py) with the licences of
+# TRELLIS.2, CuMesh, FlexGEMM and xatlas (compiled into CuMesh) and a SOURCE line naming the commits and the patches.
+FROM ${CUDA_IMAGE} AS mesh3d-source
+ARG TRELLIS2_COMMIT=75fbf0183001ed9876c8dbb35de6b68552ee08bd
+ARG CUMESH_COMMIT=12289e1062f0603f2f0d0771b02e1395d247f26f
+ARG FLEXGEMM_COMMIT=6dd94a859c26ee8246888502eada3dd8ad85532e
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends git ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+WORKDIR /src
+RUN fetch() { mkdir "$1" && git -C "$1" init -q && git -C "$1" fetch -q --depth 1 "$2" "$3" && git -C "$1" checkout -q FETCH_HEAD \
+      && test "$(git -C "$1" rev-parse HEAD)" = "$3" && grep -q 'MIT License' "$1/LICENSE"; } \
+ && fetch TRELLIS.2 https://github.com/microsoft/TRELLIS.2 "$TRELLIS2_COMMIT" \
+ && fetch CuMesh https://github.com/JeffreyXiang/CuMesh "$CUMESH_COMMIT" \
+ && fetch FlexGEMM https://github.com/JeffreyXiang/FlexGEMM "$FLEXGEMM_COMMIT" \
+ && git -C TRELLIS.2 submodule update -q --init --depth 1 o-voxel/third_party/eigen \
+ && test -f TRELLIS.2/o-voxel/third_party/eigen/Eigen/Core \
+ && sed -i '/^    postprocess,$/d' TRELLIS.2/o-voxel/o_voxel/__init__.py \
+ && rm TRELLIS.2/o-voxel/o_voxel/postprocess.py \
+ && ! grep -rq 'postprocess\|nvdiffrast' TRELLIS.2/o-voxel/o_voxel \
+ && sed -i '/^    # cubvh$/,/^    ),$/d' CuMesh/setup.py \
+ && ! grep -q 'cubvh' CuMesh/setup.py \
+ && grep -q 'name="cumesh._C"' CuMesh/setup.py && grep -q 'name="cumesh._cumesh_xatlas"' CuMesh/setup.py \
+ && sed -i '/^from \. import remeshing$/d; /^from \.bvh import cuBVH$/d' CuMesh/cumesh/__init__.py \
+ && rm CuMesh/cumesh/bvh.py CuMesh/cumesh/remeshing.py \
+ && ! grep -rq 'bvh\|remeshing' CuMesh/cumesh \
+ && test -z "$(ls -A CuMesh/third_party/cubvh)" \
+ && grep -q 'enumerate(self.model.layer)' TRELLIS.2/trellis2/modules/image_feature_extractor.py \
+ && sed -i 's/enumerate(self\.model\.layer)/enumerate(self.model.model.layer)/' \
+      TRELLIS.2/trellis2/modules/image_feature_extractor.py TRELLIS.2/trellis2/trainers/flow_matching/mixins/image_conditioned.py \
+ && ! grep -rq 'self\.model\.layer\b' TRELLIS.2/trellis2 \
+ && grep -q 'enumerate(self.model.model.layer)' TRELLIS.2/trellis2/modules/image_feature_extractor.py \
+ && mkdir -p /out/trellis2 \
+ && cp -r TRELLIS.2/trellis2 /out/trellis2/trellis2 \
+ && cp TRELLIS.2/LICENSE /out/trellis2/LICENSE \
+ && cp CuMesh/LICENSE /out/trellis2/LICENSE.CuMesh \
+ && cp CuMesh/third_party/xatlas/LICENSE /out/trellis2/LICENSE.xatlas \
+ && cp FlexGEMM/LICENSE /out/trellis2/LICENSE.FlexGEMM \
+ && printf '%s\n' \
+      "trellis2/ and o-voxel from https://github.com/microsoft/TRELLIS.2, commit $TRELLIS2_COMMIT (MIT, LICENSE); patched: trellis2/ reads DINOv3ViTModel.model.layer (transformers 5), o_voxel does not import or ship postprocess (nvdiffrast)" \
+      "cumesh from https://github.com/JeffreyXiang/CuMesh, commit $CUMESH_COMMIT (MIT, LICENSE.CuMesh; xatlas MIT, LICENSE.xatlas); built without third_party/cubvh (NVIDIA non-commercial licence), so without cuBVH and remeshing" \
+      "flex_gemm from https://github.com/JeffreyXiang/FlexGEMM, commit $FLEXGEMM_COMMIT (MIT, LICENSE.FlexGEMM)" \
+      > /out/trellis2/SOURCE
+
+# The wheels of the three CUDA libraries, built on the CUDA 12.8 devel image (nvcc; Ubuntu 24.04's gcc 13, which TRELLIS.2
+# issue #143 built with) against the base lock's torch 2.10.0 on the same uv Python 3.12.13 as the image. Index digest
+# Docker Hub answered for this tag on 21 Dec 2026. There is no GPU at build time, so the architecture is named:
+# TORCH_CUDA_ARCH_LIST=12.0 (the box's RTX 5090, sm_120; torch's cpp_extension reads it, the GPU_ARCHS of the three
+# setup.py files is for ROCm only). Each wheel is built by setuptools' PEP 517 backend in the build venv, without
+# isolation, so it compiles against exactly that torch; cuobjdump shows that every CUDA module has sm_120 code. Only the
+# wheels leave this stage. MAX_JOBS keeps nvcc within the runner's memory.
+FROM nvidia/cuda:12.8.2-devel-ubuntu24.04@sha256:7fc48a36965c6d0e5c9717dd899b2851cabb2dfef43d95dd12046a2d40bdc90f AS mesh3d-builder
+COPY --from=ghcr.io/astral-sh/uv:0.13.8@sha256:5cc1805e2426484abca4ad46ea783bab281fdb225fd82d8ce6d66a81254bac85 /uv /usr/local/bin/uv
+ENV UV_NO_CACHE=1 \
+    UV_PYTHON_INSTALL_DIR=/opt/python \
+    UV_PYTHON_PREFERENCE=only-managed \
+    TORCH_CUDA_ARCH_LIST=12.0 \
+    MAX_JOBS=4
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends g++ ninja-build \
+ && rm -rf /var/lib/apt/lists/*
+COPY base/requirements.lock /tmp/base.requirements.lock
+RUN uv python install 3.12.13 \
+ && uv venv --python 3.12.13 /build/venv \
+ && uv pip install --python /build/venv/bin/python --require-hashes --only-binary :all: -r /tmp/base.requirements.lock
+COPY --from=mesh3d-source /src/TRELLIS.2/o-voxel /build/src/o-voxel
+COPY --from=mesh3d-source /src/CuMesh /build/src/CuMesh
+COPY --from=mesh3d-source /src/FlexGEMM /build/src/FlexGEMM
+RUN mkdir /wheels \
+ && for project in o-voxel CuMesh FlexGEMM; do \
+      (cd "/build/src/$project" && /build/venv/bin/python -c "import setuptools.build_meta as backend; print(backend.build_wheel('/wheels'))") || exit 1; \
+    done \
+ && ls -l /wheels \
+ && test "$(ls /wheels/*.whl | wc -l)" = 3 \
+ && mkdir /tmp/unpacked \
+ && for wheel in /wheels/*.whl; do /build/venv/bin/python -m zipfile -e "$wheel" /tmp/unpacked; done \
+ && for module in o_voxel/_C cumesh/_C flex_gemm/kernels/cuda; do \
+      so="$(ls /tmp/unpacked/$module.*.so)" && cuobjdump --list-elf "$so" | grep -q 'sm_120' \
+      && echo "$module: $(cuobjdump --list-elf "$so" | grep -o 'sm_[0-9]*' | sort | uniq -c | tr '\n' ' ')" || exit 1; \
+    done \
+ && test -f /tmp/unpacked/cumesh/_cumesh_xatlas.*.so \
+ && ! ls /tmp/unpacked/cumesh/_cubvh* 2>/dev/null \
+ && rm -rf /tmp/unpacked
 
 FROM ${CUDA_IMAGE}
 
@@ -269,6 +367,35 @@ RUN apt-get update \
  && /opt/media-studio-gpu/runners/blender/.venv/bin/python /tmp/blender-check.py /opt/media-studio-gpu/blender-skills \
  && rm /tmp/blender-check.py
 
+# The mesh runner's venv (B-621, TRELLIS.2-4B, a mesh from a picture), over the base environment like flux3klein
+# (--system-site-packages: torch 2.10.0 for CUDA 12.8 and Triton 3.6.0 once, no torch of its own). The lock first, each
+# package with its hash; then the three wheels of the builder stage (o-voxel, CuMesh, FlexGEMM, built for sm_120), without
+# an index and without dependencies. trellis2/ has no setup.py: it is a copied folder under
+# /opt/media-studio-gpu-base/trellis2/ with its licences and SOURCE, and the venv's file trellis2.pth puts that folder on
+# its path, so `import trellis2` works in the venv's interpreter and nowhere else. nvdiffrast and nvdiffrec are not in
+# the image (non-commercial); trellis2's texturing pipeline and renderers, which import them, are not used by the runner.
+# check.py imports the pipeline and the extensions, runs the patched DINOv3 conditioner on a tiny model, makes a mesh with
+# the CPU route and stops if nvdiffrast imports; what needs a GPU (the kernels on sm_120) is left to a run on the box.
+# The listing of the base environment's files (names and sizes) is hashed before and after: the stage must not change it.
+COPY runners/mesh3d/requirements.lock /opt/media-studio-gpu/runners/mesh3d/requirements.lock
+COPY runners/mesh3d/check.py /tmp/mesh3d/check.py
+COPY --from=mesh3d-builder /wheels/ /tmp/mesh3d/wheels/
+COPY --from=mesh3d-source /out/trellis2/ /opt/media-studio-gpu-base/trellis2/
+RUN base_site="$(/usr/local/bin/python3 -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')" \
+ && mesh3d_venv=/opt/media-studio-gpu/runners/mesh3d/.venv \
+ && before="$(find "$base_site" -type f -printf '%P\t%s\n' | LC_ALL=C sort | sha256sum)" \
+ && uv venv --python /usr/local/bin/python3 --system-site-packages "$mesh3d_venv" \
+ && printf '%s\n' /opt/media-studio-gpu-base/trellis2 > "$mesh3d_venv/lib/python3.12/site-packages/trellis2.pth" \
+ && uv pip install --python "$mesh3d_venv/bin/python" --require-hashes --no-deps --only-binary :all: \
+      -r /opt/media-studio-gpu/runners/mesh3d/requirements.lock \
+ && uv pip install --python "$mesh3d_venv/bin/python" --no-deps --no-index /tmp/mesh3d/wheels/*.whl \
+ && test -s /opt/media-studio-gpu-base/trellis2/LICENSE \
+ && "$mesh3d_venv/bin/python" /tmp/mesh3d/check.py /opt/media-studio-gpu-base/trellis2 "$base_site" \
+ && after="$(find "$base_site" -type f -printf '%P\t%s\n' | LC_ALL=C sort | sha256sum)" \
+ && if [ "$before" != "$after" ]; then echo "The mesh3d stage changed the files of the base environment: $before != $after" >&2; exit 1; fi \
+ && echo "base site-packages listing unchanged: $after" \
+ && rm -rf /tmp/mesh3d
+
 # The locks again at a fixed path, so a check in an image built on this one can compare installed versions with them,
 # and the commit of this repository the image was built from (last, so a new commit does not rebuild the layers above).
 ARG BASE_COMMIT=unknown
@@ -279,9 +406,10 @@ COPY runners/kandinsky6/requirements.lock /opt/media-studio-gpu-base/kandinsky6.
 COPY runners/ltxtrain/requirements.lock /opt/media-studio-gpu-base/ltxtrain.requirements.lock
 COPY runners/flux3train/requirements.lock /opt/media-studio-gpu-base/flux3train.requirements.lock
 COPY runners/blender/requirements.lock /opt/media-studio-gpu-base/blender.requirements.lock
+COPY runners/mesh3d/requirements.lock /opt/media-studio-gpu-base/mesh3d.requirements.lock
 RUN echo "$BASE_COMMIT" > /opt/media-studio-gpu-base/REVISION
 
 LABEL org.opencontainers.image.title="media-studio-gpu-base" \
-      org.opencontainers.image.description="CUDA 12.8, Python 3.12 and the locked packages of the FLUX 3 Klein, LTX-2.5 and Kandinsky 6 and Blender runners and the LTX-2.5 and FLUX 3 Klein LoRA trainers. No weights." \
+      org.opencontainers.image.description="CUDA 12.8, Python 3.12 and the locked packages of the FLUX 3 Klein, LTX-2.5, Kandinsky 6, Blender and TRELLIS.2 mesh runners and the LTX-2.5 and FLUX 3 Klein LoRA trainers. No weights." \
       org.opencontainers.image.source="https://github.com/alsami/media-studio-gpu-base" \
       org.opencontainers.image.revision="$BASE_COMMIT"
