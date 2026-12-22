@@ -33,6 +33,43 @@ RUN git init -q \
  && grep -q 'Apache License' LICENSE \
  && printf 'ltx-trainer 1.6.2 from https://github.com/Lightricks/LTX-2, commit %s, folder packages/ltx-trainer, licence Apache-2.0 (LICENSE of the repository)\n' "$LTX_COMMIT" > /src/LTX-2/SOURCE
 
+# ltx-kernels (B-659), LTX-2's CUDA kernels for NVFP4 weights, at the commit above: packages/ltx-kernels, prepared here for
+# the builder stage below. Its setup.py would fetch NVIDIA's CUTLASS headers while it builds, so they are fetched here at
+# the commit setup.py names (the check compares the two), the same pin as LTX-2. The one patch, checked with grep:
+# ltx_kernels/vae is removed. LTX-2's diffusion decoder uses that folder as soon as it can be imported, with any
+# transformer file, so it would change the decode of every clip; it is also the only part that imports CUTLASS Python.
+# NVFP4 needs neither. With the sources leave the licences of what is compiled in: LTX-2 (Apache-2.0), the CUTLASS
+# headers (BSD-3-Clause) and fast-hadamard-transform (BSD-3-Clause), whose headers in csrc/ops/include name only their
+# author; fast_hadamard_transform_special.h is that project's file, byte for byte, at the commit here.
+FROM ltx-source AS ltx-kernels-source
+ARG CUTLASS_COMMIT=afa1772203677c5118fcd82537a9c8fefbcc7008
+ARG FHT_COMMIT=e7706faf8d1c3b9f241e36860640ad1dac644ede
+WORKDIR /src
+RUN fetch() { git init -q "$1" && git -C "$1" remote add origin "$2" && git -C "$1" sparse-checkout set --no-cone $4 \
+      && git -C "$1" fetch -q --depth 1 --filter=blob:none origin "$3" && git -C "$1" checkout -q FETCH_HEAD \
+      && test "$(git -C "$1" rev-parse HEAD)" = "$3"; } \
+ && fetch cutlass https://github.com/NVIDIA/cutlass "$CUTLASS_COMMIT" "/include /LICENSE.txt" \
+ && fetch fht https://github.com/Dao-AILab/fast-hadamard-transform "$FHT_COMMIT" "/LICENSE /AUTHORS" \
+ && test -f cutlass/include/cutlass/cutlass.h \
+ && cp -r LTX-2/packages/ltx-kernels ltx-kernels \
+ && grep -q "^CUTLASS_REF = \"$CUTLASS_COMMIT\"" ltx-kernels/setup.py \
+ && grep -q '^version = "1.6.2"$' ltx-kernels/pyproject.toml \
+ && grep -q '^license = "Apache-2.0"$' ltx-kernels/pyproject.toml \
+ && rm -r ltx-kernels/src/ltx_kernels/vae \
+ && sed -i '/^\[tool\.setuptools\.package-data\]$/d; /^"ltx_kernels\.vae" = /d' ltx-kernels/pyproject.toml \
+ && ! grep -q 'vae' ltx-kernels/pyproject.toml \
+ && ! grep -rqE 'ltx_kernels\.vae|(import|from) cutlass' ltx-kernels/src \
+ && mkdir -p /out/ltx-kernels \
+ && cp LTX-2/LICENSE /out/ltx-kernels/LICENSE \
+ && cp cutlass/LICENSE.txt /out/ltx-kernels/LICENSE.cutlass \
+ && cp fht/LICENSE /out/ltx-kernels/LICENSE.fast-hadamard-transform \
+ && cp fht/AUTHORS /out/ltx-kernels/AUTHORS.fast-hadamard-transform \
+ && printf '%s\n' \
+      "ltx-kernels 1.6.2 from https://github.com/Lightricks/LTX-2, commit $(git -C LTX-2 rev-parse HEAD), folder packages/ltx-kernels (Apache-2.0, LICENSE); changed: src/ltx_kernels/vae and its package-data line in pyproject.toml are removed" \
+      "compiled in: CUTLASS headers from https://github.com/NVIDIA/cutlass, commit $CUTLASS_COMMIT (BSD-3-Clause, LICENSE.cutlass)" \
+      "compiled in: headers of https://github.com/Dao-AILab/fast-hadamard-transform as LTX-2 changed them, Copyright (c) 2023, Tri Dao (BSD-3-Clause, LICENSE.fast-hadamard-transform and AUTHORS.fast-hadamard-transform of commit $FHT_COMMIT)" \
+      > /out/ltx-kernels/SOURCE
+
 # Sol-Attn (B-342), NVIDIA's sparse attention kernels, at one commit of github.com/NVlabs/Sana (branch sol-engine, the
 # commit of 30 Nov 2026): the package `sol-attn` 0.5.0 is not on PyPI, only in that repository under
 # techniques/sparse_backends. Same pin as LTX-2: git fetches exactly that commit (only the one folder and the README, which
@@ -169,6 +206,45 @@ RUN mkdir /wheels \
  && ! ls /tmp/unpacked/cumesh/_cubvh* 2>/dev/null \
  && rm -rf /tmp/unpacked
 
+# The wheel of ltx-kernels (B-659), built like the three above but for the LTX-2.5 venv: on the CUDA 13.0 devel image (the
+# CUDA of that venv's torch 2.13.0) against exactly the ltx25 lock's packages, without isolation. Index digest Docker Hub
+# answered for this tag on 22 Dec 2026. TORCH_CUDA_ARCH_LIST=12.0 builds nvfp4_cpp for sm_120a and the rest for sm_120.
+# CUTLASS_DIR gives setup.py the fetched headers, and the build step has no network, so nothing else can come in.
+# setup.py leaves nvfp4_cpp out without an error when nvcc cannot target the GPU: the check requires each of the four
+# extensions with sm_120 code, and that ltx_kernels/vae is not in the wheel. Only the wheel leaves this stage.
+FROM nvidia/cuda:13.0.2-devel-ubuntu24.04@sha256:5dc1bca23d05bd37b011be68ec470c03b403a5da07ec3a86e41af9470e9d0cc6 AS ltx-kernels-builder
+COPY --from=ghcr.io/astral-sh/uv:0.13.8@sha256:5cc1805e2426484abca4ad46ea783bab281fdb225fd82d8ce6d66a81254bac85 /uv /usr/local/bin/uv
+ENV UV_NO_CACHE=1 \
+    UV_PYTHON_INSTALL_DIR=/opt/python \
+    UV_PYTHON_PREFERENCE=only-managed \
+    CUDA_HOME=/usr/local/cuda \
+    CUTLASS_DIR=/build/src/cutlass \
+    TORCH_CUDA_ARCH_LIST=12.0 \
+    MAX_JOBS=4
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends g++ ninja-build \
+ && rm -rf /var/lib/apt/lists/*
+COPY runners/ltx25/requirements.lock /tmp/ltx25.requirements.lock
+RUN uv python install 3.12.13 \
+ && uv venv --python 3.12.13 /build/venv \
+ && uv pip install --python /build/venv/bin/python --require-hashes --no-deps --only-binary :all: -r /tmp/ltx25.requirements.lock
+COPY --from=ltx-kernels-source /src/cutlass /build/src/cutlass
+COPY --from=ltx-kernels-source /src/ltx-kernels /build/src/ltx-kernels
+RUN --network=none mkdir /wheels \
+ && cd /build/src/ltx-kernels \
+ && /build/venv/bin/python -c "import setuptools.build_meta as backend; print(backend.build_wheel('/wheels'))" \
+ && ls -l /wheels \
+ && test "$(ls /wheels/*.whl | wc -l)" = 1 \
+ && /build/venv/bin/python -m zipfile -e /wheels/*.whl /tmp/unpacked \
+ && for module in nvfp4_cpp ops_cpp all2all_cpp blockwise_cpp; do \
+      so="$(ls /tmp/unpacked/$module.*.so)" && cuobjdump --list-elf "$so" | grep -q 'sm_120' \
+      && echo "$module: $(cuobjdump --list-elf "$so" | grep -o 'sm_[0-9a-z]*' | sort | uniq -c | tr '\n' ' ')" \
+      || { echo "The wheel has no $module with sm_120 code." >&2; exit 1; }; \
+    done \
+ && test -f /tmp/unpacked/ltx_kernels/nvfp4/functional.py \
+ && test ! -e /tmp/unpacked/ltx_kernels/vae \
+ && rm -rf /tmp/unpacked
+
 FROM ${CUDA_IMAGE}
 
 # uv installs a pinned Python and the locked packages; its image by the index digest GHCR answered on 16 Nov 2026.
@@ -262,6 +338,18 @@ RUN uv pip install --python /opt/media-studio-gpu/runners/ltx25/.venv/bin/python
  && cp /tmp/sol/SOURCE /opt/media-studio-gpu-base/sol-attn/SOURCE \
  && rm -rf /tmp/sol \
  && /opt/media-studio-gpu/runners/ltx25/.venv/bin/python -c "import importlib.metadata as m, importlib.util as u, torch, cuda.bindings.driver, tvm_ffi; import sol_attn, sol_attn.sm89, sol_attn.sm90; from sol_attn.interface import _backend_for_arch; assert u.find_spec('cutlass') is None, 'CUTLASS Python is in the public image'; backends = {arch: _backend_for_arch(arch, cute_available=True) for arch in ((8, 9), (9, 0), (10, 0), (10, 3), (12, 0))}; assert all(name.startswith('cute_') for name in backends.values()), backends; print('ltx25 sol-attn', m.version('sol-attn'), 'without cutlass-dsl', 'cuda-bindings', m.version('cuda-bindings'), 'apache-tvm-ffi', m.version('apache-tvm-ffi'), backends)"
+
+# ltx-kernels for the LTX-2.5 venv (B-659): the wheel of the builder stage, for transformer files in NVFP4. No index and no
+# dependencies: torch and triton are the lock's, and the declared nvidia-cutlass-dsl stays out (it is not needed without
+# ltx_kernels.vae, and its licence forbids redistribution). ltx_kernels_check.py imports the package, the NVFP4 extension
+# and ltx-core's policy for such files, and stops if the wheel would change the diffusion decoder of today's clips. The
+# kernels themselves need a Blackwell GPU, so only a run on one proves them. Licences and SOURCE as for Sol-Attn.
+COPY --from=ltx-kernels-builder /wheels/ /tmp/ltx-kernels/
+COPY --from=ltx-kernels-source /out/ltx-kernels/ /opt/media-studio-gpu-base/ltx-kernels/
+COPY runners/ltx25/ltx_kernels_check.py /tmp/ltx-kernels/check.py
+RUN uv pip install --python /opt/media-studio-gpu/runners/ltx25/.venv/bin/python --no-deps --no-index /tmp/ltx-kernels/*.whl \
+ && /opt/media-studio-gpu/runners/ltx25/.venv/bin/python /tmp/ltx-kernels/check.py \
+ && rm -rf /tmp/ltx-kernels
 
 # Kandinsky 6.0 Video Lite's runner (the distilled 3B model, image to video, through Hugging Face Diffusers) in a venv of
 # its own, with the same torch 2.13.0 for CUDA 13.0 as the LTX venv, whose checks prove that build on the A100 hosts'
