@@ -1,0 +1,7 @@
+# CUTLASS Python for the ltx25 venv, which Sol-Attn's CuTe kernels need (B-342). NOT installed in this image: the NVIDIA
+# Software License Agreement in the four packages forbids to distribute them or make them available to others (section
+# 2.2; 1.1(d) allows only Python files inside an application), and this image is public. This file and its lock hold names,
+# versions and hashes only; the private layer installs the packages from the lock (README, "CUTLASS Python").
+# 4.8.1 is the newest release of the day NVIDIA's commit (see SOL_COMMIT in the Dockerfile) was made, 30 Nov 2026; the
+# default build of the package carries the CUDA 12 kernels' tools and does not touch the CUDA 13.0 libraries of torch.
+nvidia-cutlass-dsl==4.8.1

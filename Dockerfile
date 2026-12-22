@@ -3,8 +3,8 @@
 # venvs: the LTX-2.5 one reads the LTX-2.5 venv's packages, the Klein one the Klein venv's. One more venv holds Blender's
 # bpy 5.3.1 on its own Python 3.13, and the Blender Skills' scripts beside it. The mesh runner's venv (TRELLIS.2) is over
 # the base too, with o-voxel, CuMesh and FlexGEMM built for sm_120 in a builder stage; nvdiffrast and nvdiffrec are never
-# in the image (non-commercial). No weights, no job host, no runner code: the private repository adds those on top and pins
-# this image by digest.
+# in the image (non-commercial), and nothing whose licence forbids redistribution (CUTLASS Python). No weights, no job
+# host, no runner code: the private repository adds those on top and pins this image by digest.
 # Every package comes from a lock with hashes; build-time checks that need only public packages run here.
 # Built by .github/workflows/build.yml and published as ghcr.io/alsami/media-studio-gpu-base.
 
@@ -241,11 +241,13 @@ RUN uv venv --python /usr/local/bin/python3 /opt/media-studio-gpu/runners/ltx25/
 
 # Sol-Attn for the LTX-2.5 venv (B-342): the package is built from NVIDIA's commit (setuptools from the lock, no build
 # isolation, no index, no dependencies: its packages are in the lock) and installed beside ltx-core. Its CuTe DSL kernels
-# are compiled on the first call on a GPU, the check here proves what needs no GPU: the package and the kernel modules of
-# every architecture it supports import, CUTLASS Python and the CUDA driver bindings are there, and the package picks its
-# CuTe kernel, not the Triton fallback, for SM89, SM90, SM100 and SM120. An import check missed a lazy import once:
-# cutlass imports tvm_ffi only inside from_dlpack, on the first call. So the check also builds a CuTe tensor from a
-# small CPU tensor through sol-attn's own to_cute_tensor (enable_tvm_ffi=True), which runs that path and needs no GPU.
+# need CUTLASS Python (nvidia-cutlass-dsl), which is not in this image: its licence forbids redistribution and this image
+# is public (B-659). The private layer installs it from runners/ltx25/cutlass.requirements.lock, which this image carries
+# at /opt/media-studio-gpu-base/, and checks there what needs it: the imports of the SM100 and SM120 kernels and a CuTe
+# tensor. Until then sol-attn would take its slow Triton fallback, which the private runner refuses. The check here proves
+# what needs neither CUTLASS nor a GPU: the package, the CUDA driver bindings and tvm_ffi (cutlass imports it only on the
+# first call and does not declare it) import, the package has a CuTe kernel for SM89, SM90, SM100, SM103 and SM120, and
+# cutlass is not importable.
 # The repository has no LICENSE file; its
 # README states Apache-2.0 for the code, so the image keeps that statement, the package's third-party notices and the
 # commit under /opt/media-studio-gpu-base/sol-attn/.
@@ -259,7 +261,7 @@ RUN uv pip install --python /opt/media-studio-gpu/runners/ltx25/.venv/bin/python
  && test -s /opt/media-studio-gpu-base/sol-attn/LICENSE-STATEMENT.md \
  && cp /tmp/sol/SOURCE /opt/media-studio-gpu-base/sol-attn/SOURCE \
  && rm -rf /tmp/sol \
- && /opt/media-studio-gpu/runners/ltx25/.venv/bin/python -c "import importlib.metadata as m, torch, cutlass.cute, cuda.bindings.driver; import sol_attn, sol_attn.sm89, sol_attn.sm90, sol_attn.sm100, sol_attn.sm120; from sol_attn.interface import _backend_for_arch, _cute_runtime_available; assert _cute_runtime_available(), 'CUTLASS Python or the CUDA bindings cannot be imported'; backends = {arch: _backend_for_arch(arch) for arch in ((8, 9), (9, 0), (10, 0), (10, 3), (12, 0))}; assert all(name.startswith('cute_') for name in backends.values()), backends; from sol_attn.common.runtime import to_cute_tensor; to_cute_tensor(torch.zeros(4, 4, dtype=torch.uint8), assumed_align=1); print('ltx25 sol-attn', m.version('sol-attn'), 'cutlass-dsl', m.version('nvidia-cutlass-dsl'), 'cuda-bindings', m.version('cuda-bindings'), 'apache-tvm-ffi', m.version('apache-tvm-ffi'), backends)"
+ && /opt/media-studio-gpu/runners/ltx25/.venv/bin/python -c "import importlib.metadata as m, importlib.util as u, torch, cuda.bindings.driver, tvm_ffi; import sol_attn, sol_attn.sm89, sol_attn.sm90; from sol_attn.interface import _backend_for_arch; assert u.find_spec('cutlass') is None, 'CUTLASS Python is in the public image'; backends = {arch: _backend_for_arch(arch, cute_available=True) for arch in ((8, 9), (9, 0), (10, 0), (10, 3), (12, 0))}; assert all(name.startswith('cute_') for name in backends.values()), backends; print('ltx25 sol-attn', m.version('sol-attn'), 'without cutlass-dsl', 'cuda-bindings', m.version('cuda-bindings'), 'apache-tvm-ffi', m.version('apache-tvm-ffi'), backends)"
 
 # Kandinsky 6.0 Video Lite's runner (the distilled 3B model, image to video, through Hugging Face Diffusers) in a venv of
 # its own, with the same torch 2.13.0 for CUDA 13.0 as the LTX venv, whose checks prove that build on the A100 hosts'
@@ -396,12 +398,18 @@ RUN base_site="$(/usr/local/bin/python3 -c 'import sysconfig; print(sysconfig.ge
  && echo "base site-packages listing unchanged: $after" \
  && rm -rf /tmp/mesh3d
 
+# No environment of this public image may hold CUTLASS Python, whose licence forbids redistribution (B-659).
+RUN found="$(find /opt -iname 'nvidia_cutlass_dsl*' -print -quit)" \
+ && if [ -n "$found" ]; then echo "The licence of nvidia-cutlass-dsl forbids to publish it, and it is in the image: $found" >&2; exit 1; fi
+
 # The locks again at a fixed path, so a check in an image built on this one can compare installed versions with them,
 # and the commit of this repository the image was built from (last, so a new commit does not rebuild the layers above).
 ARG BASE_COMMIT=unknown
 COPY base/requirements.lock /opt/media-studio-gpu-base/base.requirements.lock
 COPY runners/flux3klein/requirements.lock /opt/media-studio-gpu-base/flux3klein.requirements.lock
 COPY runners/ltx25/requirements.lock /opt/media-studio-gpu-base/ltx25.requirements.lock
+# Names and hashes only: the private layer installs these packages (see Sol-Attn above).
+COPY runners/ltx25/cutlass.requirements.lock /opt/media-studio-gpu-base/ltx25-cutlass.requirements.lock
 COPY runners/kandinsky6/requirements.lock /opt/media-studio-gpu-base/kandinsky6.requirements.lock
 COPY runners/ltxtrain/requirements.lock /opt/media-studio-gpu-base/ltxtrain.requirements.lock
 COPY runners/flux3train/requirements.lock /opt/media-studio-gpu-base/flux3train.requirements.lock
