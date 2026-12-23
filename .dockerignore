@@ -4,6 +4,9 @@
 !base/requirements.lock
 !runners/flux3klein/requirements.lock
 !runners/flux3klein/check.py
+!runners/flux3klein-fast/requirements.in
+!runners/flux3klein-fast/requirements.lock
+!runners/flux3klein-fast/check.py
 !runners/ltx25/requirements.in
 !runners/ltx25/requirements.lock
 !runners/ltx25/cutlass.requirements.lock

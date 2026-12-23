@@ -1,0 +1,18 @@
+# FLUX 3 Image Klein with BFL's INT8 ConvRot file (B-654): its own torch, because Diffusers' INT8 kernels (comfy-kitchen) and the times published for them
+# are for a newer torch than the base's 2.10.0. The same torch 2.13.0 for CUDA 13.0 as the ltx25 and kandinsky6 venvs.
+torch==2.13.0
+torchvision==0.28.0
+# The CUDA 13.0 parts torch 2.13.0 was built with; left open, the resolver takes 13.5 parts, newer than the 13.0 the
+# driver reports (a driver 580 host).
+nvidia-nvjitlink==13.0.88
+cuda-bindings==13.0.3
+# The versions of the flux3klein venv, so the two differ in torch, Diffusers and comfy-kitchen only.
+transformers==5.23.0
+accelerate==1.15.0
+peft==0.22.0
+# ComfyUI's kernel library (Apache-2.0, read in the wheel's LICENSE and NOTICE; ComfyUI itself is GPL-3.0 and is not here): the INT8 kernels Diffusers calls.
+# The version of the ltx25 venv, the lowest Diffusers' setup.py takes.
+comfy-kitchen==0.2.41
+# Diffusers' main branch of 23 Dec 2026 (0.44.0.dev0): the release 0.43.0 cannot read ComfyUI's quantized files. Built by the Dockerfile from this commit and not in
+# the lock. When a release has ComfyQuantizationConfig, it takes this line's place.
+diffusers @ git+https://github.com/huggingface/diffusers@e4de37173a69081565cd9f93feb7861351122423

@@ -1,5 +1,5 @@
 # The public base of the GPU job image: CUDA 12.8 runtime, a pinned Python, one base environment with torch, and one venv
-# per open-model runner (FLUX 3 Klein over the base, LTX-2.5 and Kandinsky 6 with their own torch) and the LoRA trainers'
+# per open-model runner (FLUX 3 Klein over the base and once more with its own torch for INT8, LTX-2.5 and Kandinsky 6 with their own torch) and the LoRA trainers'
 # venvs: the LTX-2.5 one reads the LTX-2.5 venv's packages, the Klein one the Klein venv's. One more venv holds Blender's
 # bpy 5.3.1 on its own Python 3.13, and the Blender Skills' scripts beside it. The mesh runner's venv (TRELLIS.2) is over
 # the base too, with o-voxel, CuMesh and FlexGEMM built for sm_120 in a builder stage; nvdiffrast and nvdiffrec are never
@@ -32,6 +32,22 @@ RUN git init -q \
  && grep -q '^version = "1.6.2"$' packages/ltx-trainer/pyproject.toml \
  && grep -q 'Apache License' LICENSE \
  && printf 'ltx-trainer 1.6.2 from https://github.com/Lightricks/LTX-2, commit %s, folder packages/ltx-trainer, licence Apache-2.0 (LICENSE of the repository)\n' "$LTX_COMMIT" > /src/LTX-2/SOURCE
+
+# Diffusers at one commit of its main branch (B-654), for the flux3klein-fast venv: the release 0.43.0 cannot read ComfyUI's INT8 files. The same pin as
+# LTX-2. Only what the package is built from leaves this stage. When a release has ComfyQuantizationConfig, the lock takes it and this stage goes.
+FROM ltx-source AS diffusers-source
+ARG DIFFUSERS_COMMIT=e4de37173a69081565cd9f93feb7861351122423
+COPY runners/flux3klein-fast/requirements.in /tmp/flux3klein-fast.requirements.in
+RUN test "$(grep -c "@${DIFFUSERS_COMMIT}$" /tmp/flux3klein-fast.requirements.in)" = 1
+WORKDIR /src/diffusers
+RUN git init -q \
+ && git fetch -q --depth 1 https://github.com/huggingface/diffusers "$DIFFUSERS_COMMIT" \
+ && git checkout -q FETCH_HEAD \
+ && test "$(git rev-parse HEAD)" = "$DIFFUSERS_COMMIT" \
+ && grep -q 'Apache License' LICENSE \
+ && test -f src/diffusers/quantizers/comfy/comfy_quantizer.py \
+ && mkdir /out \
+ && cp -r setup.py pyproject.toml MANIFEST.in README.md LICENSE src /out/
 
 # ltx-kernels (B-659), LTX-2's CUDA kernels for NVFP4 weights, at the commit above: packages/ltx-kernels, prepared here for
 # the builder stage below. Its setup.py would fetch NVIDIA's CUTLASS headers while it builds, so they are fetched here at
@@ -363,6 +379,21 @@ RUN uv venv --python /usr/local/bin/python3 /opt/media-studio-gpu/runners/kandin
       -r /opt/media-studio-gpu/runners/kandinsky6/requirements.lock \
  && /opt/media-studio-gpu/runners/kandinsky6/.venv/bin/python -c "import torch, diffusers, transformers, accelerate, av; from diffusers import Kandinsky6TI2VAPipeline, Kandinsky6SRPipeline, Kandinsky6Transformer3DModel, Kandinsky6SRTransformer3DModel, Kandinsky6SRVAE, Kandinsky6SRLatentUpscalerBank, MMAudioVAE, MMAudioVocoder, AutoencoderKLHunyuanVideo, PiflowScheduler, FlowMatchEulerDiscreteScheduler; from diffusers.utils import encode_video, export_to_video; from transformers import CLIPTextModel, CLIPTokenizer, Qwen2_5_VLForConditionalGeneration, Qwen2_5_VLProcessor; print('kandinsky6 venv ok: diffusers', diffusers.__version__, 'torch', torch.__version__, 'cuda', torch.version.cuda, 'transformers', transformers.__version__)"
 
+# The second environment of FLUX 3 Image Klein (B-654), for BFL's INT8 ConvRot file: the pinned main branch of Diffusers with comfy-kitchen on a torch of its
+# own (2.13.0 for CUDA 13.0, as in the two venvs above), so the flux3klein venv, whose stills are proven, stays as it is. The lock first, then Diffusers from
+# the commit, without an index and with the locked setuptools as its build backend. check.py sends one made-up layer through Diffusers' INT8 path on the CPU.
+# comfy-kitchen is Apache-2.0 (its LICENSE and NOTICE are in the wheel, so in the venv); ComfyUI, which is GPL-3.0, is not here. No CUTLASS Python.
+COPY runners/flux3klein-fast/requirements.lock /opt/media-studio-gpu/runners/flux3klein-fast/requirements.lock
+COPY runners/flux3klein-fast/check.py /tmp/flux3klein-fast/check.py
+COPY --from=diffusers-source /out/ /tmp/flux3klein-fast/diffusers/
+RUN fast_venv=/opt/media-studio-gpu/runners/flux3klein-fast/.venv \
+ && uv venv --python /usr/local/bin/python3 "$fast_venv" \
+ && uv pip install --python "$fast_venv/bin/python" --require-hashes --no-deps --only-binary :all: \
+      -r /opt/media-studio-gpu/runners/flux3klein-fast/requirements.lock \
+ && uv pip install --python "$fast_venv/bin/python" --no-deps --no-index --no-build-isolation /tmp/flux3klein-fast/diffusers \
+ && "$fast_venv/bin/python" /tmp/flux3klein-fast/check.py \
+ && rm -rf /tmp/flux3klein-fast
+
 # The LoRA trainer's venv (B-362): ltx-trainer 1.6.2 and the packages it adds to the LTX-2.5 venv (peft, optimum-quanto,
 # bitsandbytes, wandb and the rest of requirements.in), over that venv's packages. Not a second torch (several GB in an
 # image that is pulled over Wi-Fi and at the start of every Azure run) and not packages added to the clip runner's venv
@@ -495,6 +526,7 @@ RUN found="$(find /opt -iname 'nvidia_cutlass_dsl*' -print -quit)" \
 ARG BASE_COMMIT=unknown
 COPY base/requirements.lock /opt/media-studio-gpu-base/base.requirements.lock
 COPY runners/flux3klein/requirements.lock /opt/media-studio-gpu-base/flux3klein.requirements.lock
+COPY runners/flux3klein-fast/requirements.lock /opt/media-studio-gpu-base/flux3klein-fast.requirements.lock
 COPY runners/ltx25/requirements.lock /opt/media-studio-gpu-base/ltx25.requirements.lock
 # Names and hashes only: the private layer installs these packages (see Sol-Attn above).
 COPY runners/ltx25/cutlass.requirements.lock /opt/media-studio-gpu-base/ltx25-cutlass.requirements.lock
