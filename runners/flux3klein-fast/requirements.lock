@@ -1,9 +1,9 @@
 # Source of truth: this repository (alsami/media-studio-gpu-base).
 # FLUX 3 Image Klein's second runner environment, for the INT8 weights (B-654): its own venv, not over the base environment, with the same torch 2.13.0 for CUDA 13.0
-# as the ltx25 and kandinsky6 venvs. Every package with its hashes, installed with --require-hashes --no-deps; diffusers is left out (--no-emit-package) and built by
-# the Dockerfile from the commit requirements.in pins. Made with (constraints.txt: the name==version lines of runners/kandinsky6/requirements.lock without diffusers
-# and av, so every package both have is the same version):
-# uv pip compile requirements.in -c constraints.txt --no-sources --generate-hashes --python-version 3.12 --python-platform x86_64-manylinux_2_28 --only-binary :all: --no-binary diffusers --no-header --no-annotate --no-emit-package diffusers
+# as the ltx25 venv. Every package with its hashes, installed with --require-hashes --no-deps; diffusers is left out (--no-emit-package) and built by
+# the Dockerfile from the commit requirements.in pins. Made with, in this folder (this file is the output, so the resolver keeps every
+# version that is locked here and requirements.in does not change; uv drops these comments, put them back):
+# uv pip compile requirements.in -o requirements.lock --no-sources --generate-hashes --python-version 3.12 --python-platform x86_64-manylinux_2_28 --only-binary :all: --no-binary diffusers --no-header --no-annotate --no-emit-package diffusers
 accelerate==1.15.0 \
     --hash=sha256:5654f8c5eaa0d4fa68b33e287a97765da6849bf6d51dcac874e73fbbddfb6134 \
     --hash=sha256:97eacca0b73e45cb867dbf8c5d5d4dc32219544300e0c8992c7334dc2ef33cec
