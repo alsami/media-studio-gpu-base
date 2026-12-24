@@ -1,5 +1,5 @@
 # The public base of the GPU job image: CUDA 12.8 runtime, a pinned Python, one base environment with torch, and one venv
-# per open-model runner (FLUX 3 Klein over the base and once more with its own torch for INT8, LTX-2.5 and Kandinsky 6 with their own torch) and the LoRA trainers'
+# per open-model runner (FLUX 3 Klein over the base and once more with its own torch for INT8, LTX-2.5 with its own torch) and the LoRA trainers'
 # venvs: the LTX-2.5 one reads the LTX-2.5 venv's packages, the Klein one the Klein venv's. One more venv holds Blender's
 # bpy 5.3.1 on its own Python 3.13, and the Blender Skills' scripts beside it. The mesh runner's venv (TRELLIS.2) is over
 # the base too, with o-voxel, CuMesh and FlexGEMM built for sm_120 in a builder stage; nvdiffrast and nvdiffrec are never
@@ -367,20 +367,8 @@ RUN uv pip install --python /opt/media-studio-gpu/runners/ltx25/.venv/bin/python
  && /opt/media-studio-gpu/runners/ltx25/.venv/bin/python /tmp/ltx-kernels/check.py \
  && rm -rf /tmp/ltx-kernels
 
-# Kandinsky 6.0 Video Lite's runner (the distilled 3B model, image to video, through Hugging Face Diffusers) in a venv of
-# its own, with the same torch 2.13.0 for CUDA 13.0 as the LTX venv, whose checks prove that build on the A100 hosts'
-# driver. Diffusers has Kandinsky 6 from 0.42.0 as Kandinsky6TI2VAPipeline (text or image to video and audio) and
-# Kandinsky6SRPipeline (the VSR super resolution); both run on this Python 3.12. The check imports both pipelines, the
-# classes they are built from and what the export needs (PyAV for encode_video, accelerate for the model offload), which
-# needs no GPU and no weights.
-COPY runners/kandinsky6/requirements.lock /opt/media-studio-gpu/runners/kandinsky6/requirements.lock
-RUN uv venv --python /usr/local/bin/python3 /opt/media-studio-gpu/runners/kandinsky6/.venv \
- && uv pip install --python /opt/media-studio-gpu/runners/kandinsky6/.venv/bin/python --require-hashes --no-deps --only-binary :all: \
-      -r /opt/media-studio-gpu/runners/kandinsky6/requirements.lock \
- && /opt/media-studio-gpu/runners/kandinsky6/.venv/bin/python -c "import torch, diffusers, transformers, accelerate, av; from diffusers import Kandinsky6TI2VAPipeline, Kandinsky6SRPipeline, Kandinsky6Transformer3DModel, Kandinsky6SRTransformer3DModel, Kandinsky6SRVAE, Kandinsky6SRLatentUpscalerBank, MMAudioVAE, MMAudioVocoder, AutoencoderKLHunyuanVideo, PiflowScheduler, FlowMatchEulerDiscreteScheduler; from diffusers.utils import encode_video, export_to_video; from transformers import CLIPTextModel, CLIPTokenizer, Qwen2_5_VLForConditionalGeneration, Qwen2_5_VLProcessor; print('kandinsky6 venv ok: diffusers', diffusers.__version__, 'torch', torch.__version__, 'cuda', torch.version.cuda, 'transformers', transformers.__version__)"
-
 # The second environment of FLUX 3 Image Klein (B-654), for BFL's INT8 ConvRot file: the pinned main branch of Diffusers with comfy-kitchen on a torch of its
-# own (2.13.0 for CUDA 13.0, as in the two venvs above), so the flux3klein venv, whose stills are proven, stays as it is. The lock first, then Diffusers from
+# own (2.13.0 for CUDA 13.0, as in the LTX-2.5 venv above), so the flux3klein venv, whose stills are proven, stays as it is. The lock first, then Diffusers from
 # the commit, without an index and with the locked setuptools as its build backend. check.py sends one made-up layer through Diffusers' INT8 path on the CPU.
 # comfy-kitchen is Apache-2.0 (its LICENSE and NOTICE are in the wheel, so in the venv); ComfyUI, which is GPL-3.0, is not here. No CUTLASS Python.
 COPY runners/flux3klein-fast/requirements.lock /opt/media-studio-gpu/runners/flux3klein-fast/requirements.lock
@@ -530,7 +518,6 @@ COPY runners/flux3klein-fast/requirements.lock /opt/media-studio-gpu-base/flux3k
 COPY runners/ltx25/requirements.lock /opt/media-studio-gpu-base/ltx25.requirements.lock
 # Names and hashes only: the private layer installs these packages (see Sol-Attn above).
 COPY runners/ltx25/cutlass.requirements.lock /opt/media-studio-gpu-base/ltx25-cutlass.requirements.lock
-COPY runners/kandinsky6/requirements.lock /opt/media-studio-gpu-base/kandinsky6.requirements.lock
 COPY runners/ltxtrain/requirements.lock /opt/media-studio-gpu-base/ltxtrain.requirements.lock
 COPY runners/flux3train/requirements.lock /opt/media-studio-gpu-base/flux3train.requirements.lock
 COPY runners/blender/requirements.lock /opt/media-studio-gpu-base/blender.requirements.lock
@@ -538,6 +525,6 @@ COPY runners/mesh3d/requirements.lock /opt/media-studio-gpu-base/mesh3d.requirem
 RUN echo "$BASE_COMMIT" > /opt/media-studio-gpu-base/REVISION
 
 LABEL org.opencontainers.image.title="media-studio-gpu-base" \
-      org.opencontainers.image.description="CUDA 12.8, Python 3.12 and the locked packages of the FLUX 3 Klein, LTX-2.5, Kandinsky 6, Blender and TRELLIS.2 mesh runners and the LTX-2.5 and FLUX 3 Klein LoRA trainers. No weights." \
+      org.opencontainers.image.description="CUDA 12.8, Python 3.12 and the locked packages of the FLUX 3 Klein, LTX-2.5, Blender and TRELLIS.2 mesh runners and the LTX-2.5 and FLUX 3 Klein LoRA trainers. No weights." \
       org.opencontainers.image.source="https://github.com/alsami/media-studio-gpu-base" \
       org.opencontainers.image.revision="$BASE_COMMIT"
