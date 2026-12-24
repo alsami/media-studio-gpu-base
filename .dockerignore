@@ -12,7 +12,6 @@
 !runners/ltx25/cutlass.requirements.lock
 !runners/ltx25/compiler_check.c
 !runners/ltx25/ltx_kernels_check.py
-!runners/kandinsky6/requirements.lock
 !runners/ltxtrain/requirements.lock
 !runners/ltxtrain/check.py
 !runners/flux3train/requirements.lock
