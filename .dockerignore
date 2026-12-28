@@ -23,3 +23,7 @@
 !runners/blender/check.py
 !runners/mesh3d/requirements.lock
 !runners/mesh3d/check.py
+!runners/seedvr2/model_registry.py
+!runners/seedvr2/color_fix.py
+!runners/seedvr2/alpha_upscaling.py
+!runners/seedvr2/check.py

@@ -261,6 +261,42 @@ RUN --network=none mkdir /wheels \
  && test ! -e /tmp/unpacked/ltx_kernels/vae \
  && rm -rf /tmp/unpacked
 
+# SeedVR2 (B-784), the upscaler: the standalone code of github.com/numz/ComfyUI-SeedVR2_VideoUpscaler (Apache-2.0) at one commit, the same pin as LTX-2. Only what
+# inference with the 7B model needs leaves this stage, listed by name: not its ComfyUI nodes, its command line, its downloads, GGUF code, the 3B model, or its
+# colour fix, whose function names are those of a non-commercial project's and which names no source. runners/seedvr2 holds the three small files that stand in
+# (the model registry, the colour fix and the alpha upscaler, which needs OpenCV). The one patch, checked with grep: core/infer.py takes `na` from dit_3b,
+# a file identical to dit_7b's (the build compares them), so it reads it from dit_7b.
+FROM ${CUDA_IMAGE} AS seedvr2-source
+ARG SEEDVR2_COMMIT=f7362118d67db1045f4374428a0f5c814c7d0b7a
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends git ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+WORKDIR /src/seedvr2
+COPY runners/seedvr2/model_registry.py runners/seedvr2/color_fix.py runners/seedvr2/alpha_upscaling.py /tmp/replacements/
+RUN git init -q \
+ && git fetch -q --depth 1 https://github.com/numz/ComfyUI-SeedVR2_VideoUpscaler "$SEEDVR2_COMMIT" \
+ && git checkout -q FETCH_HEAD \
+ && test "$(git rev-parse HEAD)" = "$SEEDVR2_COMMIT" \
+ && grep -q 'Apache License' LICENSE \
+ && cmp src/models/dit_3b/na.py src/models/dit_7b/na.py \
+ && test "$(grep -c '^from \.\.models\.dit_3b import na$' src/core/infer.py)" = 1 \
+ && sed -i 's/^from \.\.models\.dit_3b import na$/from ..models.dit_7b import na/' src/core/infer.py \
+ && mkdir -p /out/src/models /out/src/utils \
+ && cp -r LICENSE configs_7b /out/ \
+ && cp -r src/__init__.py src/common src/core src/data src/optimization /out/src/ \
+ && cp -r src/models/dit_7b src/models/video_vae_v3 /out/src/models/ \
+ && cp src/utils/__init__.py src/utils/constants.py src/utils/debug.py /out/src/utils/ \
+ && rm /out/src/optimization/gguf_dequant.py /out/src/optimization/gguf_ops.py \
+ && test -f /out/src/core/alpha_upscaling.py \
+ && cp /tmp/replacements/alpha_upscaling.py /out/src/core/ \
+ && cp /tmp/replacements/color_fix.py /tmp/replacements/model_registry.py /out/src/utils/ \
+ && ! grep -rq 'models\.dit_3b' /out/src \
+ && printf '%s\n' \
+      "SeedVR2 inference code from https://github.com/numz/ComfyUI-SeedVR2_VideoUpscaler, commit $SEEDVR2_COMMIT (Apache-2.0, LICENSE), a port of ByteDance's SeedVR2" \
+      "left out: the ComfyUI nodes, the command line, downloads, GGUF, the 3B model, the embeddings and the colour fix" \
+      "changed: src/core/infer.py imports na from dit_7b; src/core/alpha_upscaling.py, src/utils/color_fix.py and src/utils/model_registry.py are replaced" \
+      > /out/SOURCE
+
 FROM ${CUDA_IMAGE}
 
 # uv installs a pinned Python and the locked packages; its image by the index digest GHCR answered on 16 Nov 2026.
@@ -303,6 +339,13 @@ RUN uv venv --python /usr/local/bin/python3 --system-site-packages /opt/media-st
  && /opt/media-studio-gpu/runners/flux3klein/.venv/bin/python -c "import torchvision; from diffusers.modular_pipelines import Flux3DistilledAutoBlocks; blocks = Flux3DistilledAutoBlocks(); blocks.sub_blocks.pop('prompt_upsampler'); print('flux3klein blocks', list(blocks.sub_blocks), 'torchvision', torchvision.__version__)" \
  && /opt/media-studio-gpu/runners/flux3klein/.venv/bin/python /tmp/flux3klein-check.py \
  && rm /tmp/flux3klein-check.py
+
+# SeedVR2 for the flux3klein venv (B-784): the source stage's folder, not installed as a package (its top package is `src`), so only a runner that puts the
+# folder on sys.path sees it and no other runner of the venv does. check.py imports every module and builds the 7B models on the meta device.
+COPY --from=seedvr2-source /out/ /opt/media-studio-gpu-base/seedvr2/
+COPY runners/seedvr2/check.py /tmp/seedvr2-check.py
+RUN /opt/media-studio-gpu/runners/flux3klein/.venv/bin/python /tmp/seedvr2-check.py /opt/media-studio-gpu-base/seedvr2 \
+ && rm /tmp/seedvr2-check.py
 
 # LTX-2.5's runner in a venv of its own, not over the base: LTX-2 is developed on a newer torch than the base's 2.10.0,
 # and PyPI's torch 2.13.0 is built for CUDA 13.0, which the A100 hosts' driver 580 supports. The lock first, each
