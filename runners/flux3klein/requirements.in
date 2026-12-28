@@ -5,3 +5,11 @@ transformers==5.23.0
 accelerate==1.15.0
 torchvision==0.25.0
 peft==0.22.0
+# SeedVR2 (B-784), the upscaler vendored under /opt/media-studio-gpu-base/seedvr2: einops and rotary-embedding-torch (MIT) for its transformer, omegaconf
+# (BSD-3-Clause; 2.4 brings its own ANTLR, so no antlr4-python3-runtime, which has no wheel at the version 2.3 needs) for its configs. spandrel (MIT) loads
+# the single-file upscalers. psutil, which SeedVR2 also imports, is in the lock already. The lock was made with the previous lock's pins as extra constraints,
+# so no version of an existing package moves.
+einops==0.8.2
+omegaconf==2.4.0
+rotary-embedding-torch==0.9.2
+spandrel==0.4.2
