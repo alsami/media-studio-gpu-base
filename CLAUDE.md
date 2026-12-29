@@ -15,5 +15,6 @@ The public base image of Media Studio's GPU job (`ghcr.io/alsami/media-studio-gp
 
 - One commit per change, a change being one thing that can be understood and reverted on its own.
 - Every message starts with a prefix and a colon: `build:`, `ci:`, `docs:`, `chore:`, `fix:`.
+- **The title of a pull request starts with the same prefixes** (the owner, 29 Dec 2026): the prefix of its main change, for example `docs: the title of a pull request has a prefix`.
 - **Every change goes through a pull request that the owner merges.** Never push to `main`. A pull request builds the image without pushing; wait for it to be green.
 - After the merge, the run on `main` pushes the image and prints its digest in the job summary. The private repository takes it from there.
