@@ -75,7 +75,7 @@ The upscaler's code is vendored, not installed: `/opt/media-studio-gpu-base/seed
 
 `.github/workflows/build.yml`:
 
-- A pull request builds the image without pushing. That build is the check of every change.
+- A pull request that changes the image or its workflow builds the image without pushing. That build is the check of every such change; a change of the documentation alone builds nothing.
 - A push to `main` that changes the Dockerfile, the locks or the workflow, and a run by hand (Actions > build > Run workflow), build and push `ghcr.io/alsami/media-studio-gpu-base:sha-<12 characters of the commit>` and `:latest`. The digest is in the job summary.
 - The layer cache is `ghcr.io/alsami/media-studio-gpu-base-cache:layers` (`mode=max`), written by `main` only. The workflow frees about 30 GB of the runner first and prints `df -h` before and after.
 - Platform `linux/amd64`, timeout 180 minutes, a build of `main` is never cancelled.

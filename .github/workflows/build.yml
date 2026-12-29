@@ -4,6 +4,7 @@ name: build
 # ghcr.io/alsami/media-studio-gpu-base:sha-<12> and :latest and print the digest in the job summary. The private
 # repository pins that digest, never a tag.
 on:
+  # Only what ends up in the image or builds it: a change of the documentation starts no run.
   push:
     branches: [main]
     paths:
@@ -13,6 +14,12 @@ on:
       - runners/**
       - .github/workflows/build.yml
   pull_request:
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - base/**
+      - runners/**
+      - .github/workflows/build.yml
   workflow_dispatch:
 
 permissions:
